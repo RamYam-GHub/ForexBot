@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Advisor · Forex Bot</title>
+<link rel="stylesheet" href="/static/theme.css?v=21">
+<link rel="stylesheet" href="/static/recs.css?v=13">
+<style>
+  .status-row { display:flex; gap:18px; align-items:center; flex-wrap:wrap; }
+  .status-row .stat b { font-size:15px; }
+  .spin { display:inline-block; width:12px; height:12px; border:2px solid var(--idea-border); border-top-color:var(--idea);
+          border-radius:50%; animation:spin 1s linear infinite; vertical-align:-1px; margin-right:6px; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  .filters { display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; margin-bottom:12px; }
+  .filters label { min-width:150px; }
+  .how { font-size:12.5px; color:var(--muted); margin:10px 0 0; }
+  .how li { margin:2px 0; }
+  #skips td { font-size:12.5px; }
+  .empty { padding:16px; text-align:center; color:var(--muted); }
+</style>
+<link rel="stylesheet" href="/static/datatable.css?v=14">
+<link rel="stylesheet" href="/static/assistant.css?v=1">
+</head>
+<body>
+<header>
+  <h1><span class="logo">₣</span>Forex Bot <span class="crumb">/ Advisor</span></h1>
+  <span id="broker" class="badge">…</span>
+  <div class="stat"><span class="muted">Balance</span> <b id="balance">–</b></div>
+  <div class="stat"><span class="muted">Equity</span> <b id="equity">–</b></div>
+  <span style="flex:1"></span>
+</header>
+<script src="/static/shell.js?v=19"></script>
+<main>
+  <section id="sec-status" class="ideas">
+    <h2>💡 Strategy advisor <span class="muted">· keeps studying your bots and records what it finds</span></h2>
+    <div class="status-row">
+      <div class="stat"><span class="muted">Last study</span> <b id="lastRun">–</b></div>
+      <div class="stat"><span class="muted">Next study</span> <b id="nextRun">–</b></div>
+      <div class="stat"><span class="muted">Open</span> <b id="cntNew">0</b></div>
+      <div class="stat"><span class="muted">Applied</span> <b id="cntApplied">0</b></div>
+      <div class="stat"><span class="muted">Skipped signals logged</span> <b id="cntSkips">0</b></div>
+      <span style="flex:1"></span>
+      <span id="runMsg" class="muted"></span>
+      <button class="primary" id="runNow">Run study now</button>
+    </div>
+    <ul class="how">
+      <li><b>Idea backtests</b>: every improvement idea is backtested against each bot's current settings on recent history
+        (live spread). Only clear improvements are recommended (≥ 15 trades, higher net pips and a profit factor that improves by 0.05 or more).</li>
+      <li><b>Trade review</b>: your real closed trades over the last 30 days: losing streaks, stop losses hit within 3 candles, losers that were +1R first, spread cost.</li>
+      <li><b>Missed opportunities</b>: signals the engine skipped (max positions, trading hours, global limit, price ran away),
+        replayed to see what they would have made.</li>
+      <li><b>New strategies</b>: every other strategy, including newly built ones, is tested on each bot's market and recorded when it clearly beats the current one.</li>
+      <li><b>Research</b>: notes from industry and online sources that led to new ideas or strategies.</li>
+      <li>Nothing changes until you press <b>Apply</b>. Every applied change can be undone, and everything stays in the log.</li>
+    </ul>
+  </section>
+
+  <section id="sec-log">
+    <h2>Recommendations log <span id="logCount" class="muted"></span></h2>
+    <div class="filters">
+      <label>Status <select id="fStatus"><option value="">All</option><option value="new" selected>Open</option>
+        <option value="applied">Applied</option><option value="dismissed">Dismissed</option><option value="expired">Expired</option>
+        <option value="reverted">Undone</option></select></label>
+      <label>Source <select id="fSource"><option value="">All</option><option value="backtest">Backtest</option>
+        <option value="trade_review">Trade review</option><option value="missed">Missed opportunity</option>
+        <option value="new_strategy">New strategy</option><option value="research">Research</option><option value="manual">Applied by you</option></select></label>
+      <label>Strategy <select id="fStrategy"><option value="">All</option></select></label>
+      <label>Bot <select id="fBot"><option value="">All</option></select></label>
+    </div>
+    <div id="log"><div class="empty">Loading…</div></div>
+  </section>
+
+  <section id="sec-skips">
+    <h2>Skipped signals <span class="muted">· raw data for the missed-opportunity study</span></h2>
+    <div class="scroll"><table id="skips" data-dt="skips" data-page-size="25"></table></div>
+  </section>
+</main>
+<script src="/static/common.js?v=15"></script>
+<script src="/static/recs.js?v=13"></script>
+<script>
+let all = [], st = null;
+const fmt = iso => iso ? new Date(iso).toLocaleString(undefined, { weekday: "short", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "–";
+
+async function load() {
+  refreshHeader().catch(() => {});
+  try {
+    [st, all] = await Promise.all([api("/api/advisor/status"), api("/api/recommendations")]);
+  } catch (e) { $("#log").replaceChildren(el("div", { class: "empty neg" }, e.message)); return; }
+  $("#lastRun").textContent = st.last_run ? `${fmt(st.last_run.time)} · ${st.last_run.findings} findings · ${st.last_run.seconds}s` : "never";
+  $("#nextRun").textContent = st.every_hours > 0
+    ? (st.last_run ? fmt(new Date(Date.parse(st.last_run.time) + st.every_hours * 3.6e6).toISOString()) : "≈ 2 min after start")
+      + ` (every ${st.every_hours} h)` : "manual only (ADVISOR_HOURS=0)";
+  $("#cntNew").textContent = st.counts.new || 0;
+  $("#cntApplied").textContent = st.counts.applied || 0;
+  $("#cntSkips").textContent = st.skips;
+  $("#runNow").disabled = st.running;
+  $("#runMsg").replaceChildren(...(st.running ? [el("span", { class: "spin" }), "Studying bots… (backtests take a minute or two)"] :
+    st.last_run?.errors?.length ? [el("span", { class: "neg" }, "Last run errors: " + st.last_run.errors.join("; "))] : []));
+  fillFilter($("#fStrategy"), [...new Set(all.map(i => i.strategy).filter(Boolean))]);
+  fillFilter($("#fBot"), [...new Map(all.filter(i => i.bot_id).map(i => [i.bot_id, i.bot_name])).entries()]);
+  render();
+  const sk = await api("/api/advisor/skips").catch(() => []);
+  table($("#skips"), ["Time", "Bot", "Symbol", "TF", "Side", "Why skipped", "Bar", "Price"], sk.map(s => el("tr", {},
+    el("td", { "data-sort": Date.parse(s.time) }, fmt(s.time)), el("td", {}, s.bot), el("td", {}, s.symbol), el("td", {}, s.timeframe), el("td", {}, s.side),
+    el("td", {}, `${s.code}: ${s.reason}`), el("td", {}, s.bar_time ? fmt(s.bar_time) : "–"), el("td", {}, s.price ?? "–"))));
+  if (!sk.length) $("#skips").append(el("tr", {}, el("td", { colspan: 8, class: "empty" }, "No skipped signals recorded yet.")));
+  if (st.running) setTimeout(load, 5000);
+}
+function fillFilter(sel, vals) {
+  const cur = sel.value;
+  sel.replaceChildren(el("option", { value: "" }, "All"), ...vals.map(v => Array.isArray(v) ? el("option", { value: v[0] }, v[1]) : el("option", { value: v }, v)));
+  sel.value = cur;
+}
+function render() {
+  const f = { status: $("#fStatus").value, source: $("#fSource").value, strategy: $("#fStrategy").value, bot_id: $("#fBot").value };
+  const items = all.filter(i => Object.entries(f).every(([k, v]) => !v || i[k] === v));
+  const order = { warn: 0, suggest: 1, info: 2 };
+  items.sort((a, b) => (a.status === "new" ? 0 : 1) - (b.status === "new" ? 0 : 1) || (order[a.severity] ?? 3) - (order[b.severity] ?? 3)
+                       || (b.updated || "").localeCompare(a.updated || ""));
+  $("#logCount").textContent = `· ${items.length} of ${all.length}`;
+  $("#log").replaceChildren(...(items.length ? items.map(i => renderRec(i, load))
+    : [el("div", { class: "empty" }, all.length ? "Nothing matches these filters." : "No recommendations yet. Press Run study now.")]));
+}
+["#fStatus", "#fSource", "#fStrategy", "#fBot"].forEach(s => $(s).addEventListener("change", render));
+$("#runNow").onclick = async () => {
+  try { await api("/api/advisor/run", { method: "POST" }); } catch (e) { $("#runMsg").textContent = e.message; }
+  setTimeout(load, 800);
+};
+window.onApiKeyChange = load;
+const q = new URLSearchParams(location.search);
+if (q.get("strategy")) { $("#fStatus").value = ""; }
+load().then(() => { if (q.get("strategy")) { $("#fStrategy").value = q.get("strategy"); render(); } });
+setInterval(() => { if (!st?.running) load(); }, 60000);
+</script>
+<script src="/static/datatable.js?v=14"></script>
+<script src="/static/assistant.js?v=2"></script>
+</body>
+</html>

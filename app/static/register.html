@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Create account · Forex Bot</title>
+<link rel="stylesheet" href="/static/theme.css?v=21">
+</head>
+<body class="auth-page">
+<main class="auth-card">
+  <h1><span class="logo">₣</span>Create your account</h1>
+  <p class="muted" style="margin:0 0 18px">All fields are required. An administrator approves every new account before it can trade.</p>
+  <div id="msg" class="msg-box" hidden role="alert"></div>
+  <form class="stack" data-mode="register" style="max-width:none">
+    <label><span class="req">Full name</span> <input name="name" required minlength="2" maxlength="80" autocomplete="name"></label>
+    <label><span class="req">Email</span> <input name="email" type="email" required maxlength="254" autocomplete="email"></label>
+    <label><span class="req">Contact number</span> <input name="phone" type="tel" required minlength="7" maxlength="20"
+      pattern="\+?[0-9 ()\-]{7,20}" placeholder="+91 98765 43210" autocomplete="tel"></label>
+    <label><span class="req">Password</span> 
+      <span class="pw-wrap"><input id="password" name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"><button type="button">Show</button></span>
+      <ul class="pw-rules" id="pwRules"></ul>
+    </label>
+    <label><span class="req">Repeat password</span> 
+      <span class="pw-wrap"><input name="confirm" type="password" required minlength="8" maxlength="128" autocomplete="new-password"><button type="button">Show</button></span>
+    </label>
+    <button class="primary" type="submit">Create account</button>
+  </form>
+  <p id="after" class="auth-foot" hidden><a href="/login"><b>Go to log in →</b></a></p>
+  <p class="auth-foot">Already have an account? <a href="/login">Log in</a></p>
+</main>
+<script src="/static/auth.js?v=2"></script>
+</body>
+</html>

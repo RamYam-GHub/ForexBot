@@ -1,0 +1,417 @@
+"""Live trading engine: polls the broker, evaluates strategies on each new closed bar,
+places orders with SL/TP, and manages trailing stops on every poll."""
+import json
+import logging
+import threading
+from collections import deque
+from datetime import datetime, timedelta, timezone
+
+import pandas as pd
+
+from app.brokers.base import Broker
+from app.config import Settings
+from app.history import trade_pips
+from app.models import TIMEFRAME_SECONDS, BotConfig, Position, Side, SymbolInfo
+from app.notifier import TelegramNotifier, esc
+from app.risk import DailyLossGuard, lots_for_risk, normalize_volume
+from app.storage import BotStore
+from app.strategies import create_strategy
+from app.rules import breakeven_sl, in_hours, parse_hours
+from app.trailing import compute_trailing_sl
+
+log = logging.getLogger("engine")
+
+
+class TradingEngine:
+    def __init__(self, broker: Broker, store: BotStore, settings: Settings,
+                 notifier: TelegramNotifier | None = None):
+        self.broker, self.store, self.settings = broker, store, settings
+        self.notifier = notifier or TelegramNotifier()
+        self.guard = DailyLossGuard(settings.max_daily_loss_pct)
+        self.halted = False
+        self.events: deque[dict] = deque(maxlen=500)
+        self._last_bar: dict[str, pd.Timestamp] = {}
+        self._known: dict[int, Position] | None = None  # open positions of our bots, for close detection
+        # ticket -> [{"time", "sl", "reason"}]: stop-loss changes seen by this process (chart panel)
+        self.sl_log: dict[int, list[dict]] = {}
+        # signals the engine did not trade (max positions, hours, price ran away, ...): studied by the advisor
+        self.skips: deque[dict] = deque(maxlen=2000)
+        self._skips_file = settings.data_dir / "skips.jsonl"
+        try:
+            for line in self._skips_file.read_text(encoding="utf-8").splitlines()[-2000:]:
+                self.skips.append(json.loads(line))
+        except (OSError, ValueError):
+            pass
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        # Serialises trading cycles with manual controls (kill switch, stop) coming from
+        # the API / Telegram threads, so a kill can't interleave with an order being placed.
+        self._lock = threading.RLock()
+
+    # ---------- lifecycle ----------
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run, name="engine", daemon=True)
+        self._thread.start()
+        self._event("info", "Engine started")
+        running = [b.name for b in self.store.list() if b.enabled]
+        self.notifier.send(f"▶️ <b>Engine started</b> ({esc(self.broker.name)})\n"
+                           f"Running bots: {esc(', '.join(running)) or 'none'}")
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread:
+            self._thread.join(timeout=10)
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self.tick()
+            except Exception as e:  # never let the loop die
+                log.exception("engine tick failed")
+                self._event("error", f"Tick failed: {e}")
+            self._stop.wait(self.settings.poll_seconds)
+
+    def _event(self, level: str, msg: str, bot: BotConfig | None = None) -> None:
+        e = {"time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+             "level": level, "bot": bot.name if bot else None, "message": msg}
+        self.events.appendleft(e)
+        getattr(log, "error" if level == "error" else "info")(f"[{e['bot'] or '-'}] {msg}")
+        if level == "error" and self.settings.telegram_notify_errors:
+            who = f" [{esc(bot.name)}]" if bot else ""
+            self.notifier.send(f"⚠️ <b>Error</b>{who}\n{esc(msg)}", dedupe_key=f"err:{e['bot']}:{msg}")
+
+    def _skip(self, bot: BotConfig, side: Side, code: str, reason: str, bar_time=None, price=None) -> None:
+        """Record a signal that was not traded, for the advisor's missed-opportunity study."""
+        s = {"time": datetime.now(timezone.utc).isoformat(timespec="seconds"), "bot_id": bot.id, "bot": bot.name,
+             "symbol": bot.symbol, "timeframe": bot.timeframe, "side": side.value, "code": code, "reason": reason,
+             "bar_time": bar_time.isoformat() if bar_time is not None else None, "price": price}
+        self.skips.append(s)
+        try:
+            self._skips_file.parent.mkdir(parents=True, exist_ok=True)
+            with self._skips_file.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(s) + "\n")
+        except OSError:
+            pass
+
+    # ---------- main loop ----------
+    def tick(self) -> None:
+        with self._lock:
+            self._tick()
+
+    def _tick(self) -> None:
+        try:
+            self.track_closures()
+        except Exception as e:
+            self._event("error", f"Close tracking failed: {e}")
+        acct = self.broker.account_info()
+        equity = acct["equity"]
+        if self.guard.breached(equity):
+            if not self.halted:
+                self.halted = True
+                self._event("error", f"Daily loss limit {self.settings.max_daily_loss_pct}% hit "
+                                     f"(start equity {self.guard.start_equity}, now {equity}). Kill switch engaged.")
+                self.notifier.send(f"🛑 <b>Daily loss limit hit</b> ({self.settings.max_daily_loss_pct}%)\n"
+                                   f"Start equity {self.guard.start_equity:,.2f} → now {equity:,.2f} "
+                                   f"{esc(acct.get('currency', ''))}\nAll bots stopped, positions closed.")
+                self.kill_switch(reason="daily loss limit")
+            return
+        if self.halted:
+            return
+        for bot in self.store.list():
+            try:
+                if bot.enabled:
+                    self.process_bot(bot)
+                elif bot.trail_pips or bot.max_hold_bars or bot.breakeven_r:
+                    # stopped bot: no new trades, but keep managing the positions it still has open
+                    if not self.broker.positions(bot.symbol, bot.magic):
+                        continue
+                    info = self.broker.symbol_info(bot.symbol)
+                    self.manage_trailing(bot, info)
+                    self.manage_exits(bot, info)
+            except Exception as e:
+                log.exception("bot %s failed", bot.id)
+                self._event("error", str(e), bot)
+
+    def process_bot(self, bot: BotConfig) -> None:
+        info = self.broker.symbol_info(bot.symbol)
+        self.manage_trailing(bot, info)
+        self.manage_exits(bot, info)
+
+        strategy = create_strategy(bot.strategy, bot.params)
+        df = self.broker.get_bars(bot.symbol, bot.timeframe, strategy.min_bars + 50)
+        if len(df) < strategy.min_bars:
+            return
+        last_closed = df.index[-1]
+        seen_before = bot.id in self._last_bar
+        if self._last_bar.get(bot.id) == last_closed:
+            return  # no new bar yet
+        self._last_bar[bot.id] = last_closed
+        if not seen_before:
+            return  # first look after (re)start: don't act on a bar that closed before we were watching
+
+        orders = strategy.generate_orders(df)   # strategies with their own SL/TP price levels
+        levels = orders.iloc[-1] if orders is not None else None
+        signal = int(levels["signal"]) if levels is not None else int(strategy.generate_signals(df).iloc[-1])
+        if signal == 0:
+            return
+        side = Side.BUY if signal > 0 else Side.SELL
+        extra = ""
+        if levels is not None:
+            extra = f" (strategy levels: SL {levels['sl']:.{info.digits}f}, TP {levels['tp']:.{info.digits}f})"
+        self._event("info", f"Signal {side.value.upper()} on {bot.symbol} {bot.timeframe} bar {last_closed}{extra}", bot)
+        close_px = float(df["close"].iloc[-1])
+        if not in_hours(parse_hours(bot.trade_hours), datetime.now(timezone.utc)):
+            self._event("info", f"{side.value.upper()} signal skipped: outside trading hours {bot.trade_hours} UTC", bot)
+            self._skip(bot, side, "trade_hours", f"outside {bot.trade_hours} UTC", last_closed, close_px)
+            return
+
+        mine = self.broker.positions(bot.symbol, bot.magic)
+        opposite = [p for p in mine if p.side != side]
+        if bot.close_on_opposite and opposite:
+            for p in opposite:
+                r = self.broker.close_position(p)
+                self._event("info" if r.ok else "error", f"Close opposite #{p.ticket}: {r.message}", bot)
+            mine = self.broker.positions(bot.symbol, bot.magic)  # re-read: a close can fail
+        # max_positions counts ALL of this bot's open positions (both directions)
+        if len(mine) >= bot.max_positions:
+            self._event("info", f"Max positions for bot reached ({len(mine)}/{bot.max_positions}), "
+                                f"{side.value.upper()} signal skipped", bot)
+            self._skip(bot, side, "max_positions", f"{len(mine)}/{bot.max_positions} open", last_closed, close_px)
+            return
+        total = len(self.broker.positions())
+        if total >= self.settings.max_open_positions:
+            self._event("info", f"Global max open positions reached ({total}/{self.settings.max_open_positions}), "
+                                f"signal skipped", bot)
+            self._skip(bot, side, "global_max", f"{total}/{self.settings.max_open_positions} open overall",
+                       last_closed, close_px)
+            return
+        self.open_trade(bot, side, info, levels)
+
+    def open_trade(self, bot: BotConfig, side: Side, info: SymbolInfo, levels=None) -> None:
+        tick = self.broker.get_tick(bot.symbol)
+        buy = side == Side.BUY
+        price = tick.ask if buy else tick.bid          # entry price
+        sign = 1 if buy else -1
+        # The broker validates stops against the price the position CLOSES at (BID for a buy,
+        # ASK for a sell) plus its minimum stop distance. With a wide spread (e.g. gold) a small
+        # SL measured from the entry can already be on the wrong side -> "10016 Invalid stops".
+        exit_px = tick.bid if buy else tick.ask
+        min_dist = info.stops_level_points * info.point + info.point   # +1 point safety for rounding
+
+        if levels is not None and pd.notna(levels.get("sl")):
+            # Strategy-defined price levels: use them as-is, but skip if the market already moved too far
+            sl = round(float(levels["sl"]), info.digits)
+            tp = round(float(levels["tp"]), info.digits) if pd.notna(levels.get("tp")) else None
+            max_entry = levels.get("max_entry")
+            px = f".{info.digits}f"
+            reason = None
+            if pd.notna(max_entry) and (price > max_entry if buy else price < max_entry):
+                reason = f"entry {price:{px}} is beyond the allowed {float(max_entry):{px}} (price ran away from the level)"
+            elif (sl >= exit_px - min_dist) if buy else (sl <= exit_px + min_dist):
+                reason = f"price {exit_px:{px}} is already at/through the SL {sl:{px}}"
+            elif tp and ((tp <= exit_px + min_dist) if buy else (tp >= exit_px - min_dist)):
+                reason = f"price {exit_px:{px}} has already reached the TP {tp:{px}}"
+            if reason:
+                self._event("info", f"{side.value.upper()} signal skipped: {reason}", bot)
+                self._skip(bot, side, "level", reason, None, price)
+                self.notifier.send(f"⏭ {esc(bot.name)}: {side.value.upper()} {esc(bot.symbol)} skipped, {esc(reason)}")
+                return
+            sl_dist = abs(price - sl)
+        else:
+            sl, tp, sl_dist = self._pip_stops(bot, info, tick, buy, price, exit_px, min_dist, sign)
+
+        if bot.risk_percent:  # sized from the real SL distance (pips or strategy level)
+            equity = self.broker.account_info()["equity"]
+            lots = lots_for_risk(equity, bot.risk_percent, sl_dist / info.pip, info)
+        else:
+            lots = normalize_volume(bot.lots, info)
+
+        r = self.broker.market_order(bot.symbol, side, lots, sl, tp, bot.magic, comment=f"bot:{bot.id}")
+        sl_txt = f"{sl:.{info.digits}f}"
+        tp_txt = f"{tp:.{info.digits}f}" if tp else "-"
+        hint = ""
+        if not r.ok and r.message.startswith("10016"):
+            hint = (f" (bid {tick.bid} / ask {tick.ask}: SL/TP too close to the market for this symbol - "
+                    f"increase SL/TP pips)")
+        self._event("info" if r.ok else "error",
+                    f"{side.value.upper()} {lots} {bot.symbol} @ {r.price if r.ok else 'rejected'} "
+                    f"SL {sl_txt} TP {tp_txt} -> {r.message}{hint}", bot)
+        if r.ok:
+            if r.ticket:
+                self._log_sl(r.ticket, sl, "open")
+            if self._known is not None:  # track it now so an SL/TP hit before the next poll is still reported
+                for p in self.broker.positions(bot.symbol, bot.magic):
+                    self._known.setdefault(p.ticket, p)
+            icon = "🟢" if side == Side.BUY else "🔴"
+            self.notifier.send(
+                f"{icon} <b>{side.value.upper()} {lots} {esc(bot.symbol)}</b> @ {r.price}\n"
+                f"SL {sl_txt} · TP {tp_txt}"
+                f"{f' · trail {bot.trail_pips}p' if bot.trail_pips else ''}\n"
+                f"Bot: {esc(bot.name)} ({esc(bot.strategy)} {bot.timeframe}) · #{r.ticket}")
+
+    def _pip_stops(self, bot, info, tick, buy, price, exit_px, min_dist, sign):
+        """SL/TP from the bot's pip settings, widened if they would be inside spread + broker minimum."""
+        sl = price - sign * bot.sl_pips * info.pip
+        tp = price + sign * bot.tp_pips * info.pip if bot.tp_pips else None
+        orig_sl, orig_tp = sl, tp
+        if buy:
+            sl = min(sl, exit_px - min_dist)
+            tp = max(tp, exit_px + min_dist) if tp else None
+        else:
+            sl = max(sl, exit_px + min_dist)
+            tp = min(tp, exit_px - min_dist) if tp else None
+        sl, tp = round(sl, info.digits), (round(tp, info.digits) if tp else None)
+        sl_dist = abs(price - sl)
+        if abs(sl - orig_sl) > info.point / 2 or (tp and abs(tp - orig_tp) > info.point / 2):
+            spread = (tick.ask - tick.bid) / info.pip
+            self._event("error",
+                        f"SL/TP widened: {bot.sl_pips}/{bot.tp_pips} pips is inside spread ({spread:.0f} pips) + "
+                        f"broker minimum ({info.stops_level_points * info.point / info.pip:.0f} pips). "
+                        f"Using SL {sl_dist / info.pip:.0f} pips. Increase SL/TP for {bot.symbol}.", bot)
+        return sl, tp, sl_dist
+
+    def manage_exits(self, bot: BotConfig, info: SymbolInfo) -> None:
+        """Time stop (max_hold_bars) and move-to-break-even (breakeven_r) for this bot's positions."""
+        if not (bot.max_hold_bars or bot.breakeven_r):
+            return
+        positions = self.broker.positions(bot.symbol, bot.magic)
+        if not positions:
+            return
+        now = datetime.now(timezone.utc)
+        bar = timedelta(seconds=TIMEFRAME_SECONDS[bot.timeframe])
+        tick = self.broker.get_tick(bot.symbol)
+        min_dist = info.stops_level_points * info.point
+        for p in positions:
+            if bot.max_hold_bars and now - p.open_time >= bot.max_hold_bars * bar:
+                r = self.broker.close_position(p)
+                self._event("info" if r.ok else "error",
+                            f"Time stop #{p.ticket}: open for {bot.max_hold_bars} candles, closing -> {r.message}", bot)
+                continue
+            if bot.breakeven_r:
+                buy = p.side == Side.BUY
+                first = self.sl_log.get(p.ticket, [{}])[0].get("sl")
+                init_sl = first if first is not None else (p.open_price - (1 if buy else -1) * bot.sl_pips * info.pip)
+                price = tick.bid if buy else tick.ask
+                new_sl = breakeven_sl(buy, p.open_price, price, p.sl, abs(p.open_price - init_sl),
+                                      bot.breakeven_r, buffer=info.point)
+                if new_sl is None or abs(price - new_sl) < min_dist:
+                    continue
+                new_sl = round(new_sl, info.digits)
+                r = self.broker.modify_sl_tp(p, new_sl, p.tp)
+                if r.ok:
+                    if p.ticket not in self.sl_log and p.sl:
+                        self._log_sl(p.ticket, p.sl, "before break-even")
+                    self._log_sl(p.ticket, new_sl, "break-even")
+                self._event("info" if r.ok else "error", f"Break-even #{p.ticket} SL {p.sl} -> {new_sl}: {r.message}", bot)
+
+    def manage_trailing(self, bot: BotConfig, info: SymbolInfo) -> None:
+        if not bot.trail_pips:
+            return
+        positions = self.broker.positions(bot.symbol, bot.magic)
+        if not positions:
+            return
+        tick = self.broker.get_tick(bot.symbol)
+        min_dist = info.stops_level_points * info.point
+        for p in positions:
+            price = tick.bid if p.side == Side.BUY else tick.ask
+            new_sl = compute_trailing_sl(p.side, p.open_price, price, p.sl,
+                                         bot.trail_pips * info.pip,
+                                         bot.trail_activation_pips * info.pip,
+                                         bot.trail_step_pips * info.pip)
+            if new_sl is None or abs(price - new_sl) < min_dist:
+                continue
+            new_sl = round(new_sl, info.digits)
+            r = self.broker.modify_sl_tp(p, new_sl, p.tp)
+            if r.ok:
+                if p.ticket not in self.sl_log and p.sl:
+                    self._log_sl(p.ticket, p.sl, "before trail")
+                self._log_sl(p.ticket, new_sl, "trail")
+            self._event("info" if r.ok else "error", f"Trail #{p.ticket} SL {p.sl} -> {new_sl}: {r.message}", bot)
+            if r.ok and self.settings.telegram_notify_trailing:
+                self.notifier.send(f"↗️ Trailing SL #{p.ticket} {esc(p.symbol)}: {p.sl} → {new_sl}\n"
+                                   f"Bot: {esc(bot.name)}")
+
+    def _log_sl(self, ticket: int, sl: float | None, reason: str) -> None:
+        log_ = self.sl_log.setdefault(ticket, [])
+        log_.append({"time": datetime.now(timezone.utc).isoformat(), "sl": sl, "reason": reason})
+        del log_[:-200]
+        if len(self.sl_log) > 500:  # forget the oldest tickets
+            for t in list(self.sl_log)[:-500]:
+                self.sl_log.pop(t, None)
+
+    def track_closures(self) -> None:
+        """Detect positions of our bots that disappeared (SL/TP hit, closed manually, kill switch)
+        and report them with the realised result from broker history."""
+        bots = {b.magic: b for b in self.store.list()}
+        current = {p.ticket: p for p in self.broker.positions() if p.magic in bots}
+        if self._known is None:          # first run: just take a snapshot
+            self._known = current
+            return
+        gone = [p for t, p in self._known.items() if t not in current]
+        self._known = current
+        if not gone:
+            return
+        since = min(p.open_time for p in gone) - timedelta(minutes=5)
+        closed = {t.position_id: t for t in self.broker.history(since)}
+        currency = self.broker.account_info().get("currency", "")
+        for p in gone:
+            bot = bots.get(p.magic)
+            t = closed.get(p.ticket)
+            if t is None:
+                self._event("info", f"Position #{p.ticket} closed (details not yet in history)", bot)
+                self.notifier.send(f"⚪ Closed #{p.ticket} {esc(p.symbol)} {p.side.value.upper()} {p.volume}\n"
+                                   f"Bot: {esc(bot.name if bot else '?')}")
+                continue
+            info = self.broker.symbol_info(t.symbol)
+            pips = trade_pips(t, info.pip)
+            self._event("info", f"Closed #{t.position_id} {t.symbol} ({t.reason}) {pips:+} pips, "
+                                f"{t.profit:+.2f} {currency}", bot)
+            icon = "✅" if t.profit > 0 else "❌"
+            self.notifier.send(
+                f"{icon} <b>Closed {t.side.value.upper()} {t.volume} {esc(t.symbol)}</b> ({esc(t.reason.upper())})\n"
+                f"{t.open_price:.{info.digits}f} → {t.close_price:.{info.digits}f} ·<b>{pips:+} pips · {t.profit:+,.2f} {esc(currency)}</b>\n"
+                f"Bot: {esc(bot.name if bot else '?')} · #{t.position_id}")
+
+    # ---------- manual controls ----------
+    def stop_bots(self, bot_ids: list[str]) -> list[str]:
+        """Disable bots (no new trades). Open positions are left alone. Returns names stopped."""
+        stopped = []
+        with self._lock:
+            for bot_id in bot_ids:
+                bot = self.store.get(bot_id)
+                if bot and bot.enabled:
+                    self.store.set_enabled(bot_id, False)
+                    stopped.append(bot.name)
+                    self._event("info", "Bot stopped", bot)
+        return stopped
+
+    def kill_switch(self, reason: str = "manual") -> int:
+        """Disable all bots and close every position opened by them."""
+        with self._lock:
+            return self._kill_switch(reason)
+
+    def _kill_switch(self, reason: str) -> int:
+        bots = self.store.list()
+        magics = {b.magic for b in bots}
+        for b in bots:
+            if b.enabled:
+                self.store.set_enabled(b.id, False)
+        closed = 0
+        for p in self.broker.positions():
+            if p.magic in magics:
+                r = self.broker.close_position(p)
+                closed += r.ok
+                self._event("info" if r.ok else "error", f"Kill switch close #{p.ticket}: {r.message}")
+        self.notifier.send(f"🛑 <b>Kill switch</b> ({esc(reason)})\nAll bots disabled, {closed} position(s) closed.")
+        return closed
+
+    def resume(self) -> None:
+        self.halted = False
+        self._event("info", "Trading resumed (halt cleared)")
+        self.notifier.send("▶️ Trading resumed (halt cleared). Bots must be started again.")
+
+    def forget_bot(self, bot_id: str) -> None:
+        self._last_bar.pop(bot_id, None)

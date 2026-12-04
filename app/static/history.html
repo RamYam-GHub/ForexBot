@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trade history · Forex Bot</title>
+<link rel="stylesheet" href="/static/theme.css?v=21">
+<style>
+  td.num, th.num { text-align:right; }
+  .filters { display:flex; gap:10px; align-items:flex-end; flex-wrap:wrap; }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:10px; }
+  .tile { border:1px solid var(--line); border-radius:var(--radius); padding:10px 12px; }
+  .tile span { font-size:12px; color:var(--muted); } .tile b { display:block; font-size:20px; font-variant-numeric:tabular-nums; }
+  #msg { color:var(--red); }
+  #trades tr[data-ticket] { cursor:pointer; }
+  #trades tr.selected > td { background:var(--accent-subtle); }
+  #trades tr.selected > td:first-child { box-shadow:inset 3px 0 0 var(--accent); }
+</style>
+<link rel="stylesheet" href="/static/datatable.css?v=14">
+<link rel="stylesheet" href="/static/assistant.css?v=1">
+</head>
+<body>
+<header>
+  <h1><span class="logo">₣</span>Forex Bot <span class="crumb">/ Trade history</span></h1>
+  <span style="flex:1"></span>
+</header>
+<script src="/static/shell.js?v=19"></script>
+<main>
+  <section id="sec-filters">
+    <div class="filters">
+      <label>Period <select id="days">
+        <option value="1">Today (24h)</option><option value="7">7 days</option>
+        <option value="30" selected>30 days</option><option value="90">90 days</option>
+        <option value="365">1 year</option><option value="custom">Custom…</option></select></label>
+      <label class="custom" hidden>From <input id="from" type="date"></label>
+      <label class="custom" hidden>To <input id="to" type="date"></label>
+      <label>Bot <select id="bot"><option value="">All</option><option value="manual">Manual / other</option></select></label>
+      <label>Symbol <input id="symbol" placeholder="All symbols" style="width:130px"></label>
+      <button class="primary" id="load">Load</button>
+      <button id="csv">Export CSV</button>
+      <span id="msg"></span>
+    </div>
+  </section>
+
+  <section id="sec-summary">
+    <h2>Summary</h2>
+    <div class="tiles" id="tiles"></div>
+    <svg id="chart" viewBox="0 0 800 200" style="width:100%;height:200px;margin-top:14px" role="img" aria-label="Cumulative profit"></svg>
+  </section>
+
+  <section id="sec-bybot">
+    <h2>By bot</h2>
+    <div class="scroll"><table id="byBot" data-dt="by-bot" data-page-size="10"></table></div>
+  </section>
+
+  <section id="sec-trades">
+    <h2>Closed trades <span id="count" class="muted"></span> <span class="muted" style="font-weight:400">· click a row for its chart</span></h2>
+    <div class="scroll"><table id="trades" data-dt="trades" data-page-size="25"></table></div>
+  </section>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+let data = null;
+
+async function api(path) {
+  const r = await fetch(path);
+  const body = await r.json().catch(() => ({ detail: `Server error ${r.status} ${r.statusText}` }));
+  if (!r.ok) throw new Error(typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail || body));
+  return body;
+}
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) k.startsWith("on") ? e.addEventListener(k.slice(2), v) : e.setAttribute(k, v);
+  for (const k of kids) e.append(k instanceof Node ? k : String(k ?? ""));
+  return e;
+}
+const money = v => v == null ? "–" : v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const signed = v => (v > 0 ? "+" : "") + money(v);
+const cls = v => v > 0 ? "pos" : v < 0 ? "neg" : "";
+const fmtTime = s => new Date(s).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
+const fmtDur = m => m < 60 ? `${Math.round(m)}m` : m < 1440 ? `${(m / 60).toFixed(1)}h` : `${(m / 1440).toFixed(1)}d`;
+
+$("#days").onchange = () => document.querySelectorAll(".custom").forEach(x => x.hidden = $("#days").value !== "custom");
+$("#load").onclick = () => load();
+
+async function loadBots() {
+  try {
+    const bots = await api("/api/bots");
+    const sel = $("#bot"), keep = sel.value;
+    sel.replaceChildren(el("option", { value: "" }, "All"), el("option", { value: "manual" }, "Manual / other"),
+      ...bots.map(b => el("option", { value: b.id }, b.name)));
+    sel.value = keep;
+  } catch {}
+}
+
+async function load() {
+  $("#msg").textContent = "";
+  const q = new URLSearchParams();
+  if ($("#days").value === "custom") {
+    if ($("#from").value) q.set("date_from", $("#from").value);
+    if ($("#to").value) q.set("date_to", $("#to").value);
+  } else q.set("days", $("#days").value);
+  if ($("#bot").value) q.set("bot_id", $("#bot").value);
+  if ($("#symbol").value.trim()) q.set("symbol", $("#symbol").value.trim());
+  try {
+    data = await api("/api/history?" + q);
+    render();
+  } catch (e) { $("#msg").textContent = e.message; }
+}
+
+function render() {
+  const s = data.summary, cur = data.currency;
+  const tiles = [
+    ["Net profit", s.trades ? signed(s.net_profit) + " " + cur : "–", cls(s.net_profit)],
+    ["Trades", s.trades],
+    ["Win rate", s.trades ? s.win_rate_pct + "%" : "–"],
+    ["Profit factor", s.profit_factor ?? "–"],
+    ["Net pips", s.trades ? (s.net_pips > 0 ? "+" : "") + s.net_pips : "–", cls(s.net_pips)],
+    ["Avg win / loss", s.trades ? `${money(s.avg_win)} / ${money(s.avg_loss)}` : "–"],
+    ["Best / worst", s.trades ? `${money(s.best)} / ${money(s.worst)}` : "–"],
+    ["Max drawdown", s.trades ? money(s.max_drawdown) : "–", s.max_drawdown ? "neg" : ""],
+    ["Commission + swap", s.trades ? money(s.commission + s.swap) : "–"],
+  ];
+  $("#tiles").replaceChildren(...tiles.map(([k, v, c]) => el("div", { class: "tile" }, el("span", {}, k), el("b", { class: c || "" }, v))));
+
+  // cumulative profit (chronological)
+  const chrono = data.trades.slice().sort((a, b) => a.close_time.localeCompare(b.close_time));
+  let eq = 0; drawCurve([0, ...chrono.map(t => (eq += t.profit))]);
+
+  const headB = ["Bot", "Trades", "Win %", "Net profit", "Pips", "PF", "Max DD"];
+  $("#byBot").replaceChildren(el("tr", {}, ...headB.map((h, i) => el("th", { class: i ? "num" : "" }, h))),
+    ...data.by_bot.map(b => el("tr", {}, el("td", {}, b.bot_name), el("td", { class: "num" }, b.trades),
+      el("td", { class: "num" }, b.win_rate_pct + "%"), el("td", { class: "num " + cls(b.net_profit) }, signed(b.net_profit)),
+      el("td", { class: "num " + cls(b.net_pips) }, b.net_pips), el("td", { class: "num" }, b.profit_factor ?? "–"),
+      el("td", { class: "num" }, money(b.max_drawdown)))));
+  if (!data.by_bot.length) $("#byBot").append(el("tr", {}, el("td", { colspan: 7, class: "muted" }, "No trades in this period")));
+  renderTrades();
+}
+
+const COLS = [
+  ["close_time", "Closed"], ["open_time", "Opened"], ["bot_name", "Bot"], ["symbol", "Symbol"], ["side", "Side"],
+  ["volume", "Lots", 1], ["open_price", "Open", 1], ["close_price", "Close", 1], ["reason", "Reason"],
+  ["duration_min", "Duration", 1], ["pips", "Pips", 1], ["commission", "Comm+swap", 1], ["profit", "Profit", 1], ["position_id", "Ticket", 1],
+];
+function renderTrades() {
+  const rows = data.trades.slice().sort((a, b) => b.close_time.localeCompare(a.close_time));  // newest first
+  $("#count").textContent = `(${rows.length})`;
+  const head = el("tr", {}, ...COLS.map(([k, label, num]) => el("th", { class: num ? "num" : "" }, label)));
+  const cur = window.PositionChart?.mode === "closed" ? window.PositionChart.current : null;
+  $("#trades").replaceChildren(head, ...rows.map(t => el("tr", { "data-ticket": t.position_id, class: cur === t.position_id ? "selected" : "",
+                                                                 title: "Show this trade on the chart",
+                                                                 onclick: () => window.PositionChart?.openClosed(t.position_id, t.close_time) },
+    el("td", { "data-sort": Date.parse(t.close_time) }, fmtTime(t.close_time)),
+    el("td", { "data-sort": Date.parse(t.open_time) }, fmtTime(t.open_time)), el("td", {}, t.bot_name),
+    el("td", {}, t.symbol), el("td", { class: t.side === "buy" ? "pos" : "neg" }, t.side.toUpperCase()),
+    el("td", { class: "num" }, t.volume), el("td", { class: "num" }, t.open_price.toFixed(5).replace(/.?0+$/, "")),
+    el("td", { class: "num" }, t.close_price.toFixed(5).replace(/.?0+$/, "")),
+    el("td", {}, el("span", { class: "badge " + t.reason }, t.reason)),
+    el("td", { class: "num", "data-sort": t.duration_min }, fmtDur(t.duration_min)), el("td", { class: "num " + cls(t.pips) }, t.pips),
+    el("td", { class: "num" }, money(t.commission + t.swap)),
+    el("td", { class: "num " + cls(t.profit) }, signed(t.profit)), el("td", { class: "num muted" }, t.position_id))));
+  if (!rows.length) $("#trades").append(el("tr", {}, el("td", { colspan: COLS.length, class: "muted" }, "No closed trades in this period")));
+}
+
+function drawCurve(ys) {
+  const svg = $("#chart"), W = 800, H = 200, P = 10, ns = "http://www.w3.org/2000/svg";
+  if (ys.length < 2) { svg.replaceChildren(); return; }
+  const min = Math.min(...ys), max = Math.max(...ys), span = max - min || 1;
+  const x = i => P + i * (W - 2 * P) / (ys.length - 1), y = v => H - P - (v - min) * (H - 2 * P) / span;
+  const mk = (tag, attrs) => { const e = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
+  const color = ys.at(-1) >= 0 ? "#1a7f37" : "#d1242f";
+  svg.replaceChildren(
+    mk("line", { x1: P, x2: W - P, y1: y(0), y2: y(0), stroke: "#d1d5db", "stroke-dasharray": "4 4" }),
+    mk("polyline", { points: ys.map((v, i) => `${x(i)},${y(v)}`).join(" "), fill: "none", stroke: color, "stroke-width": 2 }),
+    Object.assign(mk("text", { x: W - P, y: 14, "text-anchor": "end", fill: color, "font-size": 13 }), { textContent: "Cumulative: " + signed(ys.at(-1)) }));
+}
+
+$("#csv").onclick = () => {
+  if (!data?.trades.length) return;
+  const keys = ["position_id", "bot_name", "symbol", "side", "volume", "open_time", "close_time", "open_price",
+                "close_price", "reason", "pips", "commission", "swap", "profit", "magic", "comment"];
+  const q = v => /[",\n]/.test(String(v)) ? `"${String(v).replaceAll('"', '""')}"` : v;
+  const csv = [keys.join(","), ...data.trades.map(t => keys.map(k => q(t[k] ?? "")).join(","))].join("\n");
+  const a = el("a", { href: URL.createObjectURL(new Blob([csv], { type: "text/csv" })), download: `trades_${new Date().toISOString().slice(0, 10)}.csv` });
+  document.body.append(a); a.click(); a.remove();
+};
+
+loadBots().then(load);
+</script>
+<link rel="stylesheet" href="/static/position_chart.css?v=17">
+<script src="/static/position_chart.js?v=20"></script>
+<script src="/static/datatable.js?v=14"></script>
+<script src="/static/symbols.js?v=14"></script>
+<script src="/static/assistant.js?v=2"></script>
+</body>
+</html>

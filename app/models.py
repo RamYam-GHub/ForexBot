@@ -1,0 +1,127 @@
+from dataclasses import dataclass, asdict
+from datetime import datetime
+from enum import Enum
+
+from pydantic import BaseModel, Field, field_validator
+
+TIMEFRAME_SECONDS = {
+    "M1": 60, "M5": 300, "M15": 900, "M30": 1800,
+    "H1": 3600, "H4": 14400, "D1": 86400,
+}
+
+
+class Side(str, Enum):
+    BUY = "buy"
+    SELL = "sell"
+
+
+@dataclass
+class SymbolInfo:
+    name: str
+    digits: int
+    point: float
+    pip: float                  # price size of 1 pip
+    volume_min: float
+    volume_max: float
+    volume_step: float
+    stops_level_points: int     # broker minimum SL/TP distance, in points
+    pip_value_per_lot: float    # account-currency value of 1 pip for 1.0 lot
+
+
+@dataclass
+class Tick:
+    bid: float
+    ask: float
+    time: datetime
+
+
+@dataclass
+class Position:
+    ticket: int
+    symbol: str
+    side: Side
+    volume: float
+    open_price: float
+    sl: float | None
+    tp: float | None
+    profit: float
+    magic: int
+    comment: str
+    open_time: datetime
+
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        d["side"] = self.side.value
+        d["open_time"] = self.open_time.isoformat()
+        return d
+
+
+@dataclass
+class ClosedTrade:
+    position_id: int
+    symbol: str
+    side: Side
+    volume: float
+    open_time: datetime
+    close_time: datetime
+    open_price: float
+    close_price: float
+    profit: float           # net: profit + commission + swap + fees
+    commission: float
+    swap: float
+    magic: int
+    comment: str
+    reason: str             # sl | tp | manual | expert | stop_out | ...
+
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        d["side"] = self.side.value
+        d["open_time"] = self.open_time.isoformat()
+        d["close_time"] = self.close_time.isoformat()
+        return d
+
+
+@dataclass
+class OrderResult:
+    ok: bool
+    ticket: int | None
+    price: float | None
+    message: str
+
+
+class BotSettings(BaseModel):
+    """Everything a user edits for one bot (strategy + symbol + risk)."""
+    name: str = Field("My bot", min_length=1, max_length=80)
+    symbol: str = Field("EURUSD", min_length=1, max_length=32, pattern=r"^[A-Za-z0-9._#+\-]+$")
+    timeframe: str = Field("M15", pattern="^(M1|M5|M15|M30|H1|H4|D1)$")
+    strategy: str = "sma_cross"
+    params: dict = Field(default_factory=dict)
+    lots: float = Field(0.01, gt=0)
+    risk_percent: float | None = Field(None, gt=0, le=10,
+                                       description="If set, lot size = risk % of equity at SL (overrides lots)")
+    sl_pips: float = Field(20, gt=0)
+    tp_pips: float | None = Field(40, gt=0)
+    trail_pips: float | None = Field(15, gt=0, description="Trailing distance; empty = no trailing")
+    trail_activation_pips: float = Field(10, ge=0, description="Profit needed before trailing starts")
+    trail_step_pips: float = Field(1, ge=0, description="Min SL improvement per modification")
+    max_positions: int = Field(1, ge=1, description="Max open positions of this bot at once (both directions)")
+    close_on_opposite: bool = True
+    # --- optional trade-management rules (any strategy) ---
+    trade_hours: str | None = Field(None, description="Only open trades inside this UTC window, e.g. 07:00-20:00")
+    max_hold_bars: int | None = Field(None, ge=1, description="Time stop: close a trade after this many candles")
+    breakeven_r: float | None = Field(None, gt=0, description="Move SL to entry once profit >= this x initial risk")
+
+    @field_validator("trade_hours")
+    @classmethod
+    def _check_hours(cls, v):
+        if v in (None, ""):
+            return None
+        from app.rules import parse_hours
+        parse_hours(v)
+        return v.strip()
+
+
+class BotConfig(BotSettings):
+    id: str
+    magic: int
+    enabled: bool = False

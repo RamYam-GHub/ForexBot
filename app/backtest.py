@@ -1,0 +1,181 @@
+"""Bar-based backtester that mirrors the live engine:
+- signal on bar close -> entry at NEXT bar open
+- SL/TP checked against each bar's high/low (if both hit in one bar, SL is assumed: conservative)
+- trailing stop updated on each bar close (same function as live)
+- prices are BID; ask = bid + spread
+- one position at a time
+"""
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from app.models import Side
+from app.strategies.base import Strategy
+from app.rules import breakeven_sl, in_hours, parse_hours
+from app.trailing import compute_trailing_sl
+
+
+@dataclass
+class BacktestConfig:
+    sl_pips: float = 20
+    tp_pips: float | None = 40
+    trail_pips: float | None = 15
+    trail_activation_pips: float = 10
+    trail_step_pips: float = 1
+    spread_pips: float = 1.0
+    commission_pips: float = 0.0        # round-turn commission expressed in pips
+    pip: float = 0.0001
+    pip_value_per_lot: float = 10.0
+    lots: float = 1.0
+    close_on_opposite: bool = True
+    trade_hours: str | None = None       # entries only inside this UTC window
+    max_hold_bars: int | None = None     # time stop
+    breakeven_r: float | None = None     # SL to entry once profit >= r x initial risk
+
+
+def run_backtest(df: pd.DataFrame, strategy: Strategy, cfg: BacktestConfig) -> dict:
+    df = df[["open", "high", "low", "close"]].dropna()
+    orders = strategy.generate_orders(df)          # strategies with their own SL/TP price levels
+    if orders is not None:
+        signals = orders["signal"].to_numpy()
+        lv_sl, lv_tp = orders["sl"].to_numpy(), orders["tp"].to_numpy()
+        lv_max = orders["max_entry"].to_numpy() if "max_entry" in orders else np.full(len(df), np.nan)
+    else:
+        signals = strategy.generate_signals(df).to_numpy()
+    skipped = 0
+    window = parse_hours(cfg.trade_hours)
+    o, h, l, c = (df[k].to_numpy() for k in ("open", "high", "low", "close"))
+    times = df.index
+    spread, pip = cfg.spread_pips * cfg.pip, cfg.pip
+    trades: list[dict] = []
+    pos = None  # dict(side, entry, sl, tp, time)
+
+    def close(i, price, reason):
+        nonlocal pos
+        sign = 1 if pos["side"] == Side.BUY else -1
+        pips = sign * (price - pos["entry"]) / pip - cfg.commission_pips
+        trades.append({"entry_time": str(pos["time"]), "exit_time": str(times[i]), "side": pos["side"].value,
+                       "entry": round(pos["entry"], 6), "exit": round(price, 6), "reason": reason,
+                       "pips": round(pips, 1),
+                       "profit": round(pips * cfg.pip_value_per_lot * cfg.lots, 2)})
+        pos = None
+
+    for i in range(1, len(df)):
+        sig = signals[i - 1]
+        # 1) act on previous bar's signal at this bar's open
+        if sig != 0 and not in_hours(window, times[i]):
+            sig = 0                     # outside trading hours: no new entries (open trades are kept)
+        if sig != 0:
+            side = Side.BUY if sig > 0 else Side.SELL
+            if pos and pos["side"] != side and cfg.close_on_opposite:
+                close(i, o[i] if pos["side"] == Side.BUY else o[i] + spread, "opposite")
+            if pos is None:
+                entry = o[i] + spread if side == Side.BUY else o[i]
+                s = 1 if side == Side.BUY else -1
+                if orders is not None:
+                    sl_px, tp_px, mx = lv_sl[i - 1], lv_tp[i - 1], lv_max[i - 1]
+                    exit_now = o[i] if side == Side.BUY else o[i] + spread
+                    bad = ((not np.isnan(mx)) and (entry > mx if s == 1 else entry < mx))                         or (sl_px >= exit_now if s == 1 else sl_px <= exit_now)                         or ((not np.isnan(tp_px)) and (tp_px <= exit_now if s == 1 else tp_px >= exit_now))
+                    if bad:
+                        skipped += 1        # same rule as live: price ran away / already past SL or TP
+                    else:
+                        pos = {"side": side, "entry": entry, "time": times[i], "sl": sl_px, "i0": i,
+                               "risk": abs(entry - sl_px), "tp": None if np.isnan(tp_px) else tp_px}
+                else:
+                    pos = {"side": side, "entry": entry, "time": times[i], "i0": i, "risk": cfg.sl_pips * pip,
+                           "sl": entry - s * cfg.sl_pips * pip,
+                           "tp": entry + s * cfg.tp_pips * pip if cfg.tp_pips else None}
+        if pos is None:
+            continue
+        # 2) SL / TP inside this bar
+        if pos["side"] == Side.BUY:
+            if l[i] <= pos["sl"]:
+                close(i, min(pos["sl"], o[i]), "sl"); continue  # gap through SL fills at open
+            if pos["tp"] and h[i] >= pos["tp"]:
+                close(i, max(pos["tp"], o[i]), "tp"); continue
+            exit_px = c[i]
+        else:
+            if h[i] + spread >= pos["sl"]:
+                close(i, max(pos["sl"], o[i] + spread), "sl"); continue
+            if pos["tp"] and l[i] + spread <= pos["tp"]:
+                close(i, min(pos["tp"], o[i] + spread), "tp"); continue
+            exit_px = c[i] + spread
+        # 3) time stop and break-even on bar close
+        if cfg.max_hold_bars and i - pos["i0"] >= cfg.max_hold_bars:
+            close(i, exit_px, "time"); continue
+        if cfg.breakeven_r:
+            be = breakeven_sl(pos["side"] == Side.BUY, pos["entry"], exit_px, pos["sl"], pos["risk"],
+                              cfg.breakeven_r, buffer=0.1 * pip)
+            if be is not None:
+                pos["sl"] = be
+        # 4) trailing on bar close
+        if cfg.trail_pips:
+            new_sl = compute_trailing_sl(pos["side"], pos["entry"], exit_px, pos["sl"],
+                                         cfg.trail_pips * pip, cfg.trail_activation_pips * pip,
+                                         cfg.trail_step_pips * pip)
+            if new_sl is not None:
+                pos["sl"] = new_sl
+
+    if pos is not None:
+        last = len(df) - 1
+        close(last, c[last] if pos["side"] == Side.BUY else c[last] + spread, "end")
+
+    stats = _stats(trades, cfg)
+    if orders is not None:
+        stats["signals_skipped"] = skipped
+    return {"stats": stats, "trades": trades, "equity_curve": _equity_curve(trades)}
+
+
+def _equity_curve(trades: list[dict]) -> list[dict]:
+    eq, out = 0.0, []
+    for t in trades:
+        eq += t["profit"]
+        out.append({"time": t["exit_time"], "equity": round(eq, 2)})
+    return out
+
+
+def _stats(trades: list[dict], cfg: BacktestConfig) -> dict:
+    if not trades:
+        return {"trades": 0}
+    pips = np.array([t["pips"] for t in trades])
+    wins, losses = pips[pips > 0], pips[pips <= 0]
+    cum = np.cumsum(pips)
+    max_dd = float(np.max(np.maximum.accumulate(np.concatenate([[0], cum]))[1:] - cum))
+    gross_loss = -losses.sum()
+    return {
+        "trades": len(trades),
+        "win_rate_pct": round(100 * len(wins) / len(trades), 1),
+        "net_pips": round(float(pips.sum()), 1),
+        "net_profit": round(float(pips.sum()) * cfg.pip_value_per_lot * cfg.lots, 2),
+        "profit_factor": round(float(wins.sum() / gross_loss), 2) if gross_loss > 0 else None,
+        "avg_win_pips": round(float(wins.mean()), 1) if len(wins) else 0,
+        "avg_loss_pips": round(float(losses.mean()), 1) if len(losses) else 0,
+        "max_drawdown_pips": round(max_dd, 1),
+        "expectancy_pips": round(float(pips.mean()), 2),
+    }
+
+
+# ---------- data helpers ----------
+def load_csv(path: str | Path) -> pd.DataFrame:
+    """Load OHLC CSV. Accepts a 'time'/'datetime'/'date' column (or MT5 export <DATE>,<TIME>)."""
+    df = pd.read_csv(path, sep=None, engine="python")
+    df.columns = [c.strip("<>").lower() for c in df.columns]
+    if "date" in df.columns and "time" in df.columns:
+        df["dt"] = pd.to_datetime(df["date"].astype(str) + " " + df["time"].astype(str), utc=True)
+    else:
+        col = next(c for c in ("time", "datetime", "date", "timestamp") if c in df.columns)
+        df["dt"] = pd.to_datetime(df[col], utc=True)
+    df = df.set_index("dt").sort_index()
+    return df[["open", "high", "low", "close"]].astype(float)
+
+
+def synthetic_bars(n: int = 5000, start: float = 1.08, seed: int = 1, freq: str = "15min") -> pd.DataFrame:
+    rng = np.random.default_rng(seed)
+    idx = pd.date_range("2024-01-01", periods=n, freq=freq, tz="UTC")
+    close = start * np.exp(np.cumsum(rng.normal(0, 0.0007, n)))
+    open_ = np.concatenate([[start], close[:-1]])
+    wick = np.abs(rng.normal(0, 0.0004, n)) * close
+    return pd.DataFrame({"open": open_, "high": np.maximum(open_, close) + wick,
+                         "low": np.minimum(open_, close) - wick, "close": close}, index=idx)

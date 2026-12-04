@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My profile · Forex Bot</title>
+<link rel="stylesheet" href="/static/theme.css?v=21">
+<style>
+  .prof-grid { display:grid; grid-template-columns: 300px 1fr; gap:16px; align-items:start; }
+  @media (max-width: 900px) { .prof-grid { grid-template-columns: 1fr; } }
+  .photo-box { display:flex; flex-direction:column; align-items:center; gap:10px; text-align:center; }
+  .photo-box .avatar { font-size:42px; }
+  .photo-box .row { justify-content:center; }
+</style>
+</head>
+<body>
+<header>
+  <h1><span class="logo">₣</span>Forex Bot <span class="crumb">/ My profile</span></h1>
+  <span style="flex:1"></span>
+</header>
+<script src="/static/shell.js?v=19"></script>
+<main>
+  <div class="prof-grid">
+    <section id="sec-photo">
+      <h2>Photo</h2>
+      <div class="photo-box">
+        <div id="photoView"></div>
+        <div class="row">
+          <label class="btn-like"><input type="file" id="photoFile" accept="image/jpeg,image/png,image/webp,image/gif" hidden>
+            <button type="button" id="photoPick" class="primary">Upload photo</button></label>
+          <button type="button" id="photoDel">Remove</button>
+        </div>
+        <p class="hint">JPG, PNG, WEBP or GIF up to 3 MB. It is cropped to a square and only you and the administrators can see it.</p>
+        <div id="photoMsg"></div>
+      </div>
+      <h2 style="margin-top:18px">Account status</h2>
+      <div id="statusBox" class="stack"></div>
+    </section>
+
+    <div>
+      <section id="sec-details">
+        <h2>My details</h2>
+        <form id="detailsForm" class="form-grid">
+          <label><span class="req">Full name</span> <input name="name" required minlength="2" maxlength="80"></label>
+          <label><span class="req">Contact number</span> <input name="phone" type="tel" required maxlength="20"></label>
+          <label>Telegram chat ID <input name="telegram_chat_id" maxlength="20" inputmode="numeric" placeholder="e.g. 123456789">
+            <span class="hint">For trade alerts: open the bot in Telegram, press Start, then ask the admin for your chat ID.</span></label>
+          <div style="grid-column:1/-1" class="row"><button class="primary" type="submit">Save details</button><span id="detailsMsg"></span></div>
+        </form>
+      </section>
+
+      <section id="sec-email">
+        <h2>Email (login)</h2>
+        <form id="emailForm" class="form-grid">
+          <label><span class="req">Email</span> <input name="email" type="email" required maxlength="254" autocomplete="email"></label>
+          <label><span class="req">Current password</span> <input name="password" type="password" required maxlength="128" autocomplete="current-password"></label>
+          <div style="grid-column:1/-1" class="row"><button type="submit">Change email</button><span id="emailMsg"></span></div>
+        </form>
+      </section>
+
+      <section id="sec-password">
+        <h2>Change password</h2>
+        <form id="pwForm" class="form-grid">
+          <label><span class="req">Current password</span> <input name="current_password" type="password" required maxlength="128" autocomplete="current-password"></label>
+          <label><span class="req">New password</span> <input name="new_password" type="password" required minlength="8" maxlength="128" autocomplete="new-password">
+            <span class="hint">At least 8 characters with a letter and a number.</span></label>
+          <label><span class="req">Repeat new password</span> <input name="confirm" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></label>
+          <div style="grid-column:1/-1" class="row"><button class="primary" type="submit">Change password</button><span id="pwMsg"></span></div>
+        </form>
+        <p class="hint">Changing your password signs you out on every other device.</p>
+      </section>
+    </div>
+  </div>
+</main>
+<script src="/static/common.js?v=15"></script>
+<script>
+let me = window.FB_ME;
+const msg = (id, text, ok = true) => { const m = $(id); m.className = text ? "form-msg " + (ok ? "ok" : "bad") : ""; m.textContent = text; };
+async function send(path, method, body) {
+  return api(path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+}
+function render() {
+  $("#photoView").replaceChildren(window.fbAvatar(me, 140));
+  $("#photoDel").hidden = !me.photo_url;
+  const f = $("#detailsForm");
+  f.elements.name.value = me.name; f.elements.phone.value = me.phone; f.elements.telegram_chat_id.value = me.telegram_chat_id || "";
+  $("#emailForm").elements.email.value = me.email;
+  const st = me.status === "active" ? ["green", "Active"] : me.status === "pending" ? ["amber", "Awaiting approval"] : ["red", "Inactive"];
+  $("#statusBox").replaceChildren(
+    el("div", {}, "Status: ", el("span", { class: "pill " + st[0] }, st[1]), "  ", el("span", { class: "pill blue" }, me.role === "admin" ? "Admin" : "Member")),
+    el("div", { class: "hint" }, "Registered " + new Date(me.created_at).toLocaleString()),
+    me.approved_at ? el("div", { class: "hint" }, "Approved " + new Date(me.approved_at).toLocaleString()) : "",
+    me.last_login ? el("div", { class: "hint" }, "Last login " + new Date(me.last_login).toLocaleString()) : "");
+}
+$("#photoPick").onclick = () => $("#photoFile").click();
+$("#photoFile").onchange = async () => {
+  const file = $("#photoFile").files[0];
+  if (!file) return;
+  if (file.size > 3 * 1024 * 1024) return msg("#photoMsg", "Photo must be at most 3 MB", false);
+  const fd = new FormData(); fd.append("file", file);
+  msg("#photoMsg", "Uploading…");
+  try {
+    const r = await fetch("/me/photo", { method: "POST", body: fd });
+    const b = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(b.detail || "Upload failed");
+    me = { ...me, ...b }; render(); msg("#photoMsg", "Photo updated");
+    window.notify?.({ title: "Photo updated", message: "Reload any open page to see it in the header." });
+  } catch (e) { msg("#photoMsg", e.message, false); }
+  $("#photoFile").value = "";
+};
+$("#photoDel").onclick = async () => {
+  if (!confirm("Remove your photo?")) return;
+  try { me = { ...me, ...(await send("/me/photo", "DELETE")) }; render(); msg("#photoMsg", "Photo removed"); }
+  catch (e) { msg("#photoMsg", e.message, false); }
+};
+$("#detailsForm").onsubmit = async e => {
+  e.preventDefault();
+  const d = Object.fromEntries(new FormData(e.target));
+  try { me = { ...me, ...(await send("/me/profile", "PUT", d)) }; render(); msg("#detailsMsg", "✓ Saved");
+        window.notify?.({ title: "Details saved", message: "Your profile was updated." }); }
+  catch (err) { msg("#detailsMsg", err.message, false); }
+};
+$("#emailForm").onsubmit = async e => {
+  e.preventDefault();
+  const d = Object.fromEntries(new FormData(e.target));
+  try { me = { ...me, ...(await send("/me/email", "PUT", d)) }; e.target.password.value = ""; render();
+        msg("#emailMsg", "✓ Email changed: use it next time you log in"); }
+  catch (err) { msg("#emailMsg", err.message, false); }
+};
+$("#pwForm").onsubmit = async e => {
+  e.preventDefault();
+  const d = Object.fromEntries(new FormData(e.target));
+  if (d.new_password !== d.confirm) return msg("#pwMsg", "The new passwords don't match", false);
+  delete d.confirm;
+  try { const r = await send("/me/password", "POST", d); e.target.reset(); msg("#pwMsg", "✓ " + r.message);
+        window.notify?.({ title: "Password changed", message: r.message }); }
+  catch (err) { msg("#pwMsg", err.message, false); }
+};
+render();
+</script>
+</body>
+</html>

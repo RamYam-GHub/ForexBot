@@ -1,0 +1,2023 @@
+//@version=6
+// Entry labels are anchored to the exact 1-minute crossing timestamp (xloc.bar_time).
+
+strategy(
+     title="3 Custom IST Fibonacci Breakout Sessions [Ramyam.Shares]",
+     shorttitle="1H.Ses_Fib",
+     overlay=true,
+     pyramiding=0,
+     initial_capital=200,
+     currency=currency.USD,
+     default_qty_type=strategy.fixed,
+     default_qty_value=1,
+     commission_type=strategy.commission.percent,
+     commission_value=0,
+     margin_long=0.333333,
+     margin_short=0.333333,
+     process_orders_on_close=true,
+     calc_on_every_tick=true,
+     max_lines_count=500,
+     max_labels_count=500
+)
+
+//====================================================================
+// SETTINGS
+//====================================================================
+
+string TZ = "Asia/Kolkata"
+
+float ORDER_QTY = input.float(
+     1.0,
+     "Order Quantity",
+     minval=0.01,
+     group="Trade Settings"
+)
+
+float LOT_SIZE = input.float(
+     0.05,
+     "Lot Size",
+     minval=0.01,
+     group="Trade Settings"
+)
+
+int START_DATE = input.time(
+     defval=1767205800000,
+     title="Backtest Start Date",
+     group="Trade Settings"
+)
+
+bool ONE_TRADE_PER_DAY = input.bool(
+     false,
+     "Maximum One Trade Per Day",
+     group="Trade Settings"
+)
+
+//====================================================================
+// SESSION ENABLE / DISABLE
+//====================================================================
+
+bool ENABLE_SESSION_1 = input.bool(
+     true,
+     "Enable Session 1 — 05:30–07:30",
+     group="Session Enable / Disable"
+)
+
+bool ENABLE_SESSION_2 = input.bool(
+     true,
+     "Enable Session 2 — 12:30–14:30",
+     group="Session Enable / Disable"
+)
+
+bool ENABLE_SESSION_3 = input.bool(
+     true,
+     "Enable Session 3 — 17:30–19:30",
+     group="Session Enable / Disable"
+)
+
+//====================================================================
+// VISUAL SETTINGS
+//====================================================================
+
+bool SHOW_FIBS = input.bool(
+     true,
+     "Show Fibonacci Levels",
+     group="Visual Settings"
+)
+
+bool SHOW_LABELS = input.bool(
+     true,
+     "Show Fib Point Labels",
+     group="Visual Settings"
+)
+
+bool SHOW_BACKGROUND = input.bool(
+     true,
+     "Highlight Candle A / B",
+     group="Visual Settings"
+)
+
+bool SHOW_TRADE_LABELS = input.bool(
+     true,
+     "Show Trade Labels",
+     group="Visual Settings"
+)
+
+//========================================================
+// Colors
+var colorGreen = color.green
+var colorOrange = color.orange
+var colorPurple = color.purple
+var colorBlue = color.blue
+var colorRed = color.red
+var colorWhite = color.white
+var fibSL= color.red
+var fibEntry =color.orange
+var fibTP =color.blue
+
+//========================================================
+// TimeFrame
+var session1CandleASH = 5
+var session1CandleASM = 30
+var session1CandleAEH = 6
+var session1CandleAEM = 30
+var session1CandleBSH = 6
+var session1CandleBSM = 30
+var session1CandleBEH = 7
+var session1CandleBEM = 30 
+
+var session2CandleASH = 12
+var session2CandleASM = 30
+var session2CandleAEH = 13
+var session2CandleAEM = 30
+var session2CandleBSH = 13
+var session2CandleBSM = 30
+var session2CandleBEH = 14
+var session2CandleBEM = 30 
+
+var session3CandleASH = 17
+var session3CandleASM = 30
+var session3CandleAEH = 18
+var session3CandleAEM = 30
+var session3CandleBSH = 18
+var session3CandleBSM = 30
+var session3CandleBEH = 19
+var session3CandleBEM = 30 
+
+//====================================================================
+// TIMEFRAME CHECK
+//====================================================================
+
+if barstate.isfirst and timeframe.in_seconds() != 3600
+    runtime.error(
+         "Use this strategy on a 1 Hour (60-minute) chart."
+    )
+
+// if barstate.isfirst and timeframe.in_seconds() != 60
+//     runtime.error(
+//          "Use this strategy on a 1-minute chart for exact Candle B entry labels."
+//     )
+//====================================================================
+// BACKTEST FILTER
+//====================================================================
+
+bool inBacktest = time >= START_DATE
+
+//====================================================================
+// LOWER TIMEFRAME DATA
+//
+// Chart remains 1H.
+//
+// Internally 1-minute data is used to construct:
+//
+// SESSION 1
+// A = 05:30–06:30
+// B = 06:30–07:30
+//
+// SESSION 2
+// A = 12:30–13:30
+// B = 13:30–14:30
+//
+// SESSION 3
+// A = 17:30–18:30
+// B = 18:30–19:30
+//====================================================================
+
+array<float> ltfHighs = request.security_lower_tf(
+     syminfo.tickerid,
+     "1",
+     high
+)
+
+array<float> ltfLows = request.security_lower_tf(
+     syminfo.tickerid,
+     "1",
+     low
+)
+
+array<float> ltfOpens = request.security_lower_tf(
+     syminfo.tickerid,
+     "1",
+     open
+)
+
+array<int> ltfTimes = request.security_lower_tf(
+     syminfo.tickerid,
+     "1",
+     time
+)
+
+//====================================================================
+// SESSION 1 VARIABLES
+//====================================================================
+
+var float s1_candleAHigh = na
+var float s1_candleALow = na
+
+var float s1_fib15 = na
+var float s1_fib10 = na
+var float s1_fib05 = na
+var float s1_fib00 = na
+var float s1_fibM05 = na
+
+var int s1_candleAStart = na
+var int s1_candleAEnd = na
+
+var int s1_candleBStart = na
+var int s1_candleBEnd = na
+
+var bool s1_AComplete = false
+var bool s1_BComplete = false
+
+var bool s1_buyTriggered = false
+var bool s1_sellTriggered = false
+
+var bool s1_tradeTaken = false
+
+//====================================================================
+// SESSION 2 VARIABLES
+//====================================================================
+
+var float s2_candleAHigh = na
+var float s2_candleALow = na
+
+var float s2_fib15 = na
+var float s2_fib10 = na
+var float s2_fib05 = na
+var float s2_fib00 = na
+var float s2_fibM05 = na
+
+var int s2_candleAStart = na
+var int s2_candleAEnd = na
+
+var int s2_candleBStart = na
+var int s2_candleBEnd = na
+
+var bool s2_AComplete = false
+var bool s2_BComplete = false
+
+var bool s2_buyTriggered = false
+var bool s2_sellTriggered = false
+
+var bool s2_tradeTaken = false
+
+//====================================================================
+// SESSION 3 VARIABLES
+//====================================================================
+
+var float s3_candleAHigh = na
+var float s3_candleALow = na
+
+var float s3_fib15 = na
+var float s3_fib10 = na
+var float s3_fib05 = na
+var float s3_fib00 = na
+var float s3_fibM05 = na
+
+var int s3_candleAStart = na
+var int s3_candleAEnd = na
+
+var int s3_candleBStart = na
+var int s3_candleBEnd = na
+
+var bool s3_AComplete = false
+var bool s3_BComplete = false
+
+var bool s3_buyTriggered = false
+var bool s3_sellTriggered = false
+
+var bool s3_tradeTaken = false
+
+//====================================================================
+// GLOBAL DAILY STATE
+//====================================================================
+
+var int currentDateKey = na
+var bool tradeTakenToday = false
+
+//====================================================================
+// STATISTICS
+//====================================================================
+
+var int totalTrades = 0
+
+var int buyTrades = 0
+var int sellTrades = 0
+
+var int buyWins = 0
+var int buyLosses = 0
+
+var int sellWins = 0
+var int sellLosses = 0
+
+//====================================================================
+// LINE ARRAYS
+//====================================================================
+
+var array<line> fib15Lines = array.new_line()
+var array<line> fib10Lines = array.new_line()
+var array<line> fib05Lines = array.new_line()
+var array<line> fib00Lines = array.new_line()
+var array<line> fibM05Lines = array.new_line()
+
+//====================================================================
+// LABEL ARRAYS
+//====================================================================
+
+var array<label> fib15Labels = array.new_label()
+var array<label> fib10Labels = array.new_label()
+var array<label> fib05Labels = array.new_label()
+var array<label> fib00Labels = array.new_label()
+var array<label> fibM05Labels = array.new_label()
+
+//====================================================================
+// TRADE LABEL ARRAYS
+//====================================================================
+
+var array<label> session1Labels = array.new_label()
+var array<label> session2Labels = array.new_label()
+var array<label> session3Labels = array.new_label()
+
+//====================================================================
+// DELETE OLDEST LINE
+//====================================================================
+
+deleteOldestLine(array<line> lines) =>
+    if array.size(lines) > 0
+        line oldLine = array.shift(lines)
+
+        if not na(oldLine)
+            line.delete(oldLine)
+
+//====================================================================
+// DELETE OLDEST LABEL
+//====================================================================
+
+deleteOldestLabel(array<label> labels) =>
+    if array.size(labels) > 0
+        label oldLabel = array.shift(labels)
+
+        if not na(oldLabel)
+            label.delete(oldLabel)
+
+// Create an entry signal label at the 1-minute Candle B crossing time.
+// Create the label at the exact 1-minute signal candle.
+createEntryLabel(
+     int xTime,
+     float yPrice,
+     string side,
+     float entryPrice,
+     float stopPrice,
+     float targetPrice
+ ) =>
+    bool isBuy = str.contains(side, "BUY")
+
+    label.new(
+         x=xTime,
+         y=yPrice,
+         text=(isBuy ? "BUY" : "SELL") +
+             " Entry: " + str.tostring(entryPrice, format.mintick) +
+             " SL: " + str.tostring(stopPrice, format.mintick) +
+             " TP: " + str.tostring(targetPrice, format.mintick),
+         xloc=xloc.bar_time,
+         yloc=yloc.price,
+         style=isBuy ? label.style_label_left : label.style_label_left,
+         textcolor=color.white,
+         color=isBuy ? color.black : color.black,
+         size=size.small
+    )
+
+//====================================================================
+// PROCESS LOWER TIMEFRAME DATA
+//====================================================================
+
+int ltfCount = array.size(ltfTimes)
+
+if inBacktest and ltfCount > 0
+
+    for i = 0 to ltfCount - 1
+
+        //============================================================
+        // 1-MINUTE DATA
+        //============================================================
+
+        int t = array.get(ltfTimes, i)
+
+        float h = array.get(
+             ltfHighs,
+             i
+        )
+
+        float l = array.get(
+             ltfLows,
+             i
+        )
+
+        float o = array.get(
+             ltfOpens,
+             i
+        )
+
+        //============================================================
+        // IST TIME
+        //============================================================
+
+        int hh = hour(
+             t,
+             TZ
+        )
+
+        int mm = minute(
+             t,
+             TZ
+        )
+
+        int yy = year(
+             t,
+             TZ
+        )
+
+        int mo = month(
+             t,
+             TZ
+        )
+
+        int dd = dayofmonth(
+             t,
+             TZ
+        )
+
+        //============================================================
+        // DATE KEY
+        //============================================================
+
+        int dateKey =
+             yy * 10000 +
+             mo * 100 +
+             dd
+
+        //============================================================
+        // NEW IST DAY
+        //============================================================
+
+        if na(currentDateKey) or dateKey != currentDateKey
+
+            currentDateKey := dateKey
+
+            // SESSION 1 RESET
+            s1_candleAHigh := na
+            s1_candleALow := na
+
+            s1_fib15 := na
+            s1_fib10 := na
+            s1_fib05 := na
+            s1_fib00 := na
+            s1_fibM05 := na
+
+            s1_AComplete := false
+            s1_BComplete := false
+
+            s1_buyTriggered := false
+            s1_sellTriggered := false
+            s1_tradeTaken := false
+
+            // SESSION 2 RESET
+            s2_candleAHigh := na
+            s2_candleALow := na
+
+            s2_fib15 := na
+            s2_fib10 := na
+            s2_fib05 := na
+            s2_fib00 := na
+            s2_fibM05 := na
+
+            s2_AComplete := false
+            s2_BComplete := false
+
+            s2_buyTriggered := false
+            s2_sellTriggered := false
+            s2_tradeTaken := false
+
+            // SESSION 3 RESET
+            s3_candleAHigh := na
+            s3_candleALow := na
+
+            s3_fib15 := na
+            s3_fib10 := na
+            s3_fib05 := na
+            s3_fib00 := na
+            s3_fibM05 := na
+
+            s3_AComplete := false
+            s3_BComplete := false
+
+            s3_buyTriggered := false
+            s3_sellTriggered := false
+            s3_tradeTaken := false
+
+            // GLOBAL DAILY TRADE RESET
+            tradeTakenToday := false
+
+        //============================================================
+        //============================================================
+        // SESSION 1
+        // 05:30–06:30 A
+        // 06:30–07:30 B
+        //============================================================
+        //============================================================
+
+        //bool s1_isA =
+        //     (hh == 5 and mm >= 30) or
+        //     (hh == 6 and mm < 30)
+
+        int s1_AStartTime = timestamp(
+           TZ, yy, mo, dd, session1CandleASH, session1CandleASM
+           // TZ, yy, mo, dd, 5, 30
+        )
+
+        int s1_AEndTime = timestamp(
+            TZ, yy, mo, dd, session1CandleAEH, session1CandleAEM
+            //TZ, yy, mo, dd, 6, 30
+        )
+
+        bool s1_isA = t >= s1_AStartTime and t <  s1_AEndTime
+
+        bool s1_isB =
+             (hh == session1CandleBSH and mm >= session1CandleBSM) or
+             (hh == session1CandleBEH and mm < session1CandleBEM)
+
+        //============================================================
+        // SESSION 1 CANDLE A
+        //============================================================
+
+        if ENABLE_SESSION_1 and s1_isA
+
+            if na(s1_candleAHigh)
+
+                s1_candleAHigh := h
+                s1_candleALow := l
+
+                s1_candleAStart := timestamp(
+                     TZ,
+                     yy,
+                     mo,
+                     dd,
+                     session1CandleASH, //5
+                     session1CandleASM //30
+                )
+
+                s1_candleAEnd := timestamp(
+                     TZ,
+                     yy,
+                     mo,
+                     dd,
+                     session1CandleAEH, // 6,
+                     session1CandleAEM // 30
+                )
+
+            else
+
+                s1_candleAHigh := math.max(
+                     s1_candleAHigh,
+                     h
+                )
+
+                s1_candleALow := math.min(
+                     s1_candleALow,
+                     l
+                )
+
+        //============================================================
+        // SESSION 1 CANDLE A COMPLETION
+        //
+        // 06:30 IST
+        //
+        // Fibonacci is calculated immediately after the final
+        // 06:29 1-minute candle.
+        //============================================================
+
+        //bool s1_isAEnd =
+        //    hh == 6 and mm == 30
+        bool s1_isAEnd = t >= s1_AEndTime
+
+        if ENABLE_SESSION_1 and
+           s1_isAEnd and
+           not s1_AComplete and
+           not na(s1_candleAHigh) and
+           not na(s1_candleALow)
+
+            float rangeA =
+                 s1_candleAHigh -
+                 s1_candleALow
+
+            if rangeA > 0
+
+                //====================================================
+                // SESSION 1 FIBONACCI
+                //====================================================
+
+                s1_fib15 :=
+                     s1_candleAHigh +
+                     rangeA * 0.5
+
+                s1_fib10 :=
+                     s1_candleAHigh
+
+                s1_fib05 :=
+                     s1_candleALow +
+                     rangeA * 0.5
+
+                s1_fib00 :=
+                     s1_candleALow
+
+                s1_fibM05 :=
+                     s1_candleALow -
+                     rangeA * 0.5
+
+                s1_AComplete := true
+
+                s1_candleBStart :=
+                     timestamp(
+                         TZ,
+                         yy,
+                         mo,
+                         dd,
+                         session1CandleBSH, // 6,
+                         session1CandleBSM //30
+                     )
+
+                s1_candleBEnd :=
+                     timestamp(
+                         TZ,
+                         yy,
+                         mo,
+                         dd,
+                         session1CandleBEH, //7,
+                         session1CandleBEM //30
+                     )
+
+                //====================================================
+                // DRAW SESSION 1 FIBONACCI
+                //====================================================
+
+                if SHOW_FIBS
+
+                    if array.size(fib15Lines) >= 90
+                        deleteOldestLine(fib15Lines)
+
+                    if array.size(fib10Lines) >= 90
+                        deleteOldestLine(fib10Lines)
+
+                    if array.size(fib05Lines) >= 90
+                        deleteOldestLine(fib05Lines)
+
+                    if array.size(fib00Lines) >= 90
+                        deleteOldestLine(fib00Lines)
+
+                    if array.size(fibM05Lines) >= 90
+                        deleteOldestLine(fibM05Lines)
+
+                    line l15 = line.new(
+                         s1_candleAStart,
+                         s1_fib15,
+                         s1_candleBEnd,
+                         s1_fib15,
+                         xloc=xloc.bar_time,
+                         extend=extend.none,
+                         color=fibTP,
+                         width=2
+                    )
+
+                    array.push(
+                         fib15Lines,
+                         l15
+                    )
+
+                    line l10 = line.new(
+                         s1_candleAStart,
+                         s1_fib10,
+                         s1_candleBEnd,
+                         s1_fib10,
+                         xloc=xloc.bar_time,
+                         extend=extend.none,
+                         color=fibEntry,
+                         width=2
+                    )
+
+                    array.push(
+                         fib10Lines,
+                         l10
+                    )
+
+                    line l05 = line.new(
+                         s1_candleAStart,
+                         s1_fib05,
+                         s1_candleBEnd,
+                         s1_fib05,
+                         xloc=xloc.bar_time,
+                         extend=extend.none,
+                         color=fibSL,
+                         width=2
+                    )
+
+                    array.push(
+                         fib05Lines,
+                         l05
+                    )
+
+                    line l00 = line.new(
+                         s1_candleAStart,
+                         s1_fib00,
+                         s1_candleBEnd,
+                         s1_fib00,
+                         xloc=xloc.bar_time,
+                         extend=extend.none,
+                         color=fibEntry,
+                         width=2
+                    )
+
+                    array.push(
+                         fib00Lines,
+                         l00
+                    )
+
+                    line lm05 = line.new(
+                         s1_candleAStart,
+                         s1_fibM05,
+                         s1_candleBEnd,
+                         s1_fibM05,
+                         xloc=xloc.bar_time,
+                         extend=extend.none,
+                         color=fibTP,
+                         width=2
+                    )
+
+                    array.push(
+                         fibM05Lines,
+                         lm05
+                    )
+
+                //====================================================
+                // SESSION 1 FIB LABELS
+                //
+                // IMPORTANT:
+                // Labels are created NOW, when Candle A finishes.
+                // They are NOT delayed until Candle B finishes.
+                //====================================================
+
+                if SHOW_LABELS
+
+                    if array.size(fib15Labels) >= 90
+                        deleteOldestLabel(fib15Labels)
+
+                    if array.size(fib10Labels) >= 90
+                        deleteOldestLabel(fib10Labels)
+
+                    if array.size(fib05Labels) >= 90
+                        deleteOldestLabel(fib05Labels)
+
+                    if array.size(fib00Labels) >= 90
+                        deleteOldestLabel(fib00Labels)
+
+                    if array.size(fibM05Labels) >= 90
+                        deleteOldestLabel(fibM05Labels)
+
+                    label lb15 = label.new(
+                         s1_candleBStart,
+                         s1_fib15,
+                         "1.5 Target | " +
+                         str.tostring(
+                             s1_fib15,
+                             format.mintick
+                         ),
+                         xloc=xloc.bar_time,
+                         style=label.style_label_left,
+                         textcolor=color.white,
+                         color=fibTP,
+                         size=size.small
+                    )
+
+                    array.push(
+                         fib15Labels,
+                         lb15
+                    )
+
+                    label lb10 = label.new(
+                         s1_candleBStart,
+                         s1_fib10,
+                         "1.0 Buy | " +
+                         str.tostring(
+                             s1_fib10,
+                             format.mintick
+                         ),
+                         xloc=xloc.bar_time,
+                         style=label.style_label_left,
+                         textcolor=color.white,
+                         color=fibEntry,
+                         size=size.small
+                    )
+
+                    array.push(
+                         fib10Labels,
+                         lb10
+                    )
+
+                    label lb05 = label.new(
+                         s1_candleBStart,
+                         s1_fib05,
+                         "0.5 SL | " +
+                         str.tostring(
+                             s1_fib05,
+                             format.mintick
+                         ),
+                         xloc=xloc.bar_time,
+                         style=label.style_label_left,
+                         textcolor=color.white,
+                         color=fibSL,
+                         size=size.small
+                    )
+
+                    array.push(
+                         fib05Labels,
+                         lb05
+                    )
+
+                    label lb00 = label.new(
+                         s1_candleBStart,
+                         s1_fib00,
+                         "0.0 SELL | " +
+                         str.tostring(
+                             s1_fib00,
+                             format.mintick
+                         ),
+                         xloc=xloc.bar_time,
+                         style=label.style_label_left,
+                         textcolor=color.white,
+                         color=fibEntry,
+                         size=size.small
+                    )
+
+                    array.push(
+                         fib00Labels,
+                         lb00
+                    )
+
+                    label lbm05 = label.new(
+                         s1_candleBStart,
+                         s1_fibM05,
+                         "-0.5 Target | " +
+                         str.tostring(
+                             s1_fibM05,
+                             format.mintick
+                         ),
+                         xloc=xloc.bar_time,
+                         style=label.style_label_left,
+                         textcolor=color.white,
+                         color=fibTP,
+                         size=size.small
+                    )
+
+                    array.push(
+                         fibM05Labels,
+                         lbm05
+                    )
+
+        //============================================================
+        // SESSION 1 CANDLE B
+        //============================================================
+
+        if ENABLE_SESSION_1 and
+           s1_isB and
+           s1_AComplete
+
+            //========================================================
+            // FIRST TOUCH
+            //========================================================
+
+            bool buyTouch = h >= s1_fib10 and (i == 0 or array.get(ltfHighs, i - 1) < s1_fib10)
+
+            bool sellTouch = l <= s1_fib00 and (i == 0 or array.get(ltfLows, i - 1) > s1_fib00)
+
+            if not s1_buyTriggered and
+               not s1_sellTriggered 
+               //and not tradeTakenToday
+                
+                if buyTouch and not sellTouch
+                    
+                    s1_buyTriggered := true
+                    // createEntryLabel(t, s1_fib10, "BUY-", s1_fib10, s1_fib05, s1_fib15)
+                    createEntryLabel(s1_candleBStart, s1_fib10, "BUY ", s1_fib10, s1_fib05, s1_fib15)
+
+
+                else if sellTouch and not buyTouch
+
+                    s1_sellTriggered := true
+                    // createEntryLabel(t, s1_fib00, "SELL-", s1_fib00, s1_fib05, s1_fibM05)
+                    createEntryLabel(s1_candleBStart, s1_fib00, "SELL-", s1_fib00, s1_fib05, s1_fibM05)
+
+                else if buyTouch and sellTouch
+
+                    // Both levels touched inside same 1-minute candle.
+                    // Use Candle B position/open as deterministic tie-breaker.
+
+                    if o <= s1_fib05
+                        s1_buyTriggered := true
+                        // createEntryLabel(t, s1_fib10, "BUY-", s1_fib10, s1_fib05, s1_fib15)
+                        createEntryLabel(s1_candleBStart, s1_fib10, "BUY ", s1_fib10, s1_fib05, s1_fib15)
+                    else
+                        s1_sellTriggered := true
+                        // createEntryLabel(t, s1_fib00, "SELL-", s1_fib00, s1_fib05, s1_fibM05)
+                        createEntryLabel(s1_candleBStart, s1_fib00, "SELL", s1_fib00, s1_fib05, s1_fibM05)
+
+        //============================================================
+        // SESSION 1 B COMPLETION
+        //============================================================
+
+        if ENABLE_SESSION_1 and
+           hh == session1CandleBEH and //7
+           mm == session1CandleBEM //30
+
+            s1_BComplete := true
+
+
+        //============================================================
+        //============================================================
+        // SESSION 2
+        // 12:30–13:30 A
+        // 13:30–14:30 B
+        //============================================================
+        //============================================================
+
+        int s2_AStartTime = timestamp(
+            TZ, yy, mo, dd, session2CandleASH, session2CandleASM  //12, 30
+        )
+
+        int s2_AEndTime = timestamp(
+            TZ, yy, mo, dd, session2CandleAEH, session2CandleAEM //13, 30
+        )
+
+        //bool s2_isA =
+        //     (hh == 12 and mm >= 30) or
+        //     (hh == 13 and mm < 30)
+        bool s2_isA = t >= s2_AStartTime and t <  s2_AEndTime
+            
+        bool s2_isB =
+             (hh == session2CandleBSH and mm >= session2CandleBSM) or // 13 30
+             (hh == session2CandleBEH and mm < session2CandleBEM)  // 14 30
+
+        //============================================================
+        // SESSION 2 CANDLE A
+        //============================================================
+
+        if ENABLE_SESSION_2 and s2_isA
+
+            if na(s2_candleAHigh)
+
+                s2_candleAHigh := h
+                s2_candleALow := l
+
+                s2_candleAStart := timestamp(
+                     TZ,
+                     yy,
+                     mo,
+                     dd,
+                     session2CandleASH, //12,
+                     session2CandleASM //30
+                )
+
+                s2_candleAEnd := timestamp(
+                     TZ,
+                     yy,
+                     mo,
+                     dd,
+                     session2CandleAEH, // 13,
+                     session2CandleAEM //30
+                )
+
+            else
+
+                s2_candleAHigh := math.max(
+                     s2_candleAHigh,
+                     h
+                )
+
+                s2_candleALow := math.min(
+                     s2_candleALow,
+                     l
+                )
+
+        //============================================================
+        // SESSION 2 CANDLE A COMPLETION
+        // 13:30 IST
+        //============================================================
+
+        bool s2_isAEnd = t >= s2_AEndTime
+        //bool s2_isAEnd =
+        //     hh == 13 and mm == 30
+
+        if ENABLE_SESSION_2 and
+           s2_isAEnd and
+           not s2_AComplete and
+           not na(s2_candleAHigh) and
+           not na(s2_candleALow)
+
+            float rangeA =
+                 s2_candleAHigh -
+                 s2_candleALow
+
+            if rangeA > 0
+
+                s2_fib15 :=
+                     s2_candleAHigh +
+                     rangeA * 0.5
+
+                s2_fib10 :=
+                     s2_candleAHigh
+
+                s2_fib05 :=
+                     s2_candleALow +
+                     rangeA * 0.5
+
+                s2_fib00 :=
+                     s2_candleALow
+
+                s2_fibM05 :=
+                     s2_candleALow -
+                     rangeA * 0.5
+
+                s2_AComplete := true
+
+                s2_candleBStart :=
+                     timestamp(
+                         TZ,
+                         yy,
+                         mo,
+                         dd,
+                         session2CandleBSH, //13,
+                         session2CandleBSM //30
+                     )
+
+                s2_candleBEnd :=
+                     timestamp(
+                         TZ,
+                         yy,
+                         mo,
+                         dd,
+                         session2CandleBEH, // 14,
+                         session2CandleBEM //30
+                     )
+
+                //====================================================
+                // SESSION 2 FIB LINES
+                //====================================================
+
+                if SHOW_FIBS
+
+                    if array.size(fib15Lines) >= 90
+                        deleteOldestLine(fib15Lines)
+
+                    if array.size(fib10Lines) >= 90
+                        deleteOldestLine(fib10Lines)
+
+                    if array.size(fib05Lines) >= 90
+                        deleteOldestLine(fib05Lines)
+
+                    if array.size(fib00Lines) >= 90
+                        deleteOldestLine(fib00Lines)
+
+                    if array.size(fibM05Lines) >= 90
+                        deleteOldestLine(fibM05Lines)
+
+                    array.push(
+                         fib15Lines,
+                         line.new(
+                             s2_candleAStart,
+                             s2_fib15,
+                             s2_candleBEnd,
+                             s2_fib15,
+                             xloc=xloc.bar_time,
+                             extend=extend.none,
+                             color=fibTP,
+                             width=2
+                         )
+                    )
+
+                    array.push(
+                         fib10Lines,
+                         line.new(
+                             s2_candleAStart,
+                             s2_fib10,
+                             s2_candleBEnd,
+                             s2_fib10,
+                             xloc=xloc.bar_time,
+                             extend=extend.none,
+                             color=fibEntry,
+                             width=2
+                         )
+                    )
+
+                    array.push(
+                         fib05Lines,
+                         line.new(
+                             s2_candleAStart,
+                             s2_fib05,
+                             s2_candleBEnd,
+                             s2_fib05,
+                             xloc=xloc.bar_time,
+                             extend=extend.none,
+                             color=fibSL,
+                             width=2
+                         )
+                    )
+
+                    array.push(
+                         fib00Lines,
+                         line.new(
+                             s2_candleAStart,
+                             s2_fib00,
+                             s2_candleBEnd,
+                             s2_fib00,
+                             xloc=xloc.bar_time,
+                             extend=extend.none,
+                             color=fibEntry,
+                             width=2
+                         )
+                    )
+
+                    array.push(
+                         fibM05Lines,
+                         line.new(
+                             s2_candleAStart,
+                             s2_fibM05,
+                             s2_candleBEnd,
+                             s2_fibM05,
+                             xloc=xloc.bar_time,
+                             extend=extend.none,
+                             color=fibTP,
+                             width=2
+                         )
+                    )
+
+                //====================================================
+                // SESSION 2 LABELS
+                // CREATED IMMEDIATELY AT 13:30
+                //====================================================
+
+                if SHOW_LABELS
+
+                    if array.size(fib15Labels) >= 90
+                        deleteOldestLabel(fib15Labels)
+
+                    if array.size(fib10Labels) >= 90
+                        deleteOldestLabel(fib10Labels)
+
+                    if array.size(fib05Labels) >= 90
+                        deleteOldestLabel(fib05Labels)
+
+                    if array.size(fib00Labels) >= 90
+                        deleteOldestLabel(fib00Labels)
+
+                    if array.size(fibM05Labels) >= 90
+                        deleteOldestLabel(fibM05Labels)
+
+                    array.push(
+                         fib15Labels,
+                         label.new(
+                             s2_candleBStart,
+                             s2_fib15,
+                             "1.5 Target | " +
+                             str.tostring(
+                                 s2_fib15,
+                                 format.mintick
+                             ),
+                             xloc=xloc.bar_time,
+                             style=label.style_label_left,
+                             textcolor=color.white,
+                             color=fibTP,
+                             size=size.small
+                         )
+                    )
+
+                    array.push(
+                         fib10Labels,
+                         label.new(
+                             s2_candleBStart,
+                             s2_fib10,
+                             "1.0 BUY | " +
+                             str.tostring(
+                                 s2_fib10,
+                                 format.mintick
+                             ),
+                             xloc=xloc.bar_time,
+                             style=label.style_label_left,
+                             textcolor=color.white,
+                             color=fibEntry,
+                             size=size.small
+                         )
+                    )
+
+                    array.push(
+                         fib05Labels,
+                         label.new(
+                             s2_candleBStart,
+                             s2_fib05,
+                             "0.5 SL | " +
+                             str.tostring(
+                                 s2_fib05,
+                                 format.mintick
+                             ),
+                             xloc=xloc.bar_time,
+                             style=label.style_label_left,
+                             textcolor=color.white,
+                             color=fibSL,
+                             size=size.small
+                         )
+                    )
+
+                    array.push(
+                         fib00Labels,
+                         label.new(
+                             s2_candleBStart,
+                             s2_fib00,
+                             "0.0 SELL | " +
+                             str.tostring(
+                                 s2_fib00,
+                                 format.mintick
+                             ),
+                             xloc=xloc.bar_time,
+                             style=label.style_label_left,
+                             textcolor=color.white,
+                             color=fibEntry,
+                             size=size.small
+                         )
+                    )
+
+                    array.push(
+                         fibM05Labels,
+                         label.new(
+                             s2_candleBStart,
+                             s2_fibM05,
+                             "-0.5 Target | " +
+                             str.tostring(
+                                 s2_fibM05,
+                                 format.mintick
+                             ),
+                             xloc=xloc.bar_time,
+                             style=label.style_label_left,
+                             textcolor=color.white,
+                             color=fibTP,
+                             size=size.small
+                         )
+                    )
+
+        //============================================================
+        // SESSION 2 CANDLE B
+        //============================================================
+
+        if ENABLE_SESSION_2 and
+           s2_isB and
+           s2_AComplete
+
+            bool buyTouch =
+                 h >= s2_fib10
+
+            bool sellTouch =
+                 l <= s2_fib00
+
+            if not s2_buyTriggered and
+               not s2_sellTriggered 
+               //and not tradeTakenToday
+
+                if buyTouch and not sellTouch
+
+                    s2_buyTriggered := true
+                    // createEntryLabel(t, s2_fib10, "BUY", s2_fib10, s2_fib05, s2_fib15)
+                    createEntryLabel(s2_candleBStart, s2_fib10, "BUY", s2_fib10, s2_fib05, s2_fib15)
+
+
+                else if sellTouch and not buyTouch
+
+                    s2_sellTriggered := true
+                    // createEntryLabel(t, s2_fib00, "SELL", s2_fib00, s2_fib05, s2_fibM05)
+                    createEntryLabel(s2_candleBStart, s2_fib00, "SELL", s2_fib00, s2_fib05, s2_fibM05)
+
+                else if buyTouch and sellTouch
+
+                    if o <= s2_fib05
+                        s2_buyTriggered := true
+                        // createEntryLabel(t, s2_fib10, "BUY", s2_fib10, s2_fib05, s2_fib15)
+                        createEntryLabel(s2_candleBStart, s2_fib10, "BUY", s2_fib10, s2_fib05, s2_fib15)
+
+                    else
+                        s2_sellTriggered := true
+                        // createEntryLabel(t, s2_fib00, "SELL", s2_fib00, s2_fib05, s2_fibM05)
+                        createEntryLabel(s2_candleBStart, s2_fib00, "SELL", s2_fib00, s2_fib05, s2_fibM05)
+
+        //============================================================
+        // SESSION 2 B COMPLETION
+        //============================================================
+
+        if ENABLE_SESSION_2 and
+           hh == session2CandleBEH and //14
+           mm == session2CandleBEM //30
+
+            s2_BComplete := true
+
+
+        //============================================================
+        //============================================================
+        // SESSION 3
+        // 17:30–18:30 A
+        // 18:30–19:30 B
+        //============================================================
+        //============================================================
+
+        //bool s3_isAEnd =
+        //     hh == 18 and mm == 30
+        int s3_AStartTime = timestamp(
+            TZ, yy, mo, dd, session3CandleASH, session3CandleASM //17, 30
+        )   
+
+        int s3_AEndTime = timestamp(
+            TZ, yy, mo, dd, session3CandleAEH, session3CandleAEM //18, 30
+        )
+
+        bool s3_isAEnd = t >= s3_AEndTime
+        
+        //bool s3_isA =
+        //     (hh == 17 and mm >= 30) or
+        //     (hh == 18 and mm < 30)
+
+        bool s3_isA = t >= s3_AStartTime and t <  s3_AEndTime
+            
+        bool s3_isB =
+             (hh == session3CandleBSH and mm >= session3CandleBSM) or //18:30
+             (hh == session3CandleBEH and mm < session3CandleBEM) //19:30
+
+        //============================================================
+        // SESSION 3 CANDLE A
+        //============================================================
+
+        if ENABLE_SESSION_3 and s3_isA
+
+            if na(s3_candleAHigh)
+
+                s3_candleAHigh := h
+                s3_candleALow := l
+
+                s3_candleAStart := timestamp(
+                     TZ,
+                     yy,
+                     mo,
+                     dd,
+                     session3CandleASH, //17,
+                     session3CandleASM //30
+                )
+
+                s3_candleAEnd := timestamp(
+                     TZ,
+                     yy,
+                     mo,
+                     dd,
+                     session3CandleAEH, //18,
+                     session3CandleAEM //30
+                )
+
+            else
+
+                s3_candleAHigh := math.max(
+                     s3_candleAHigh,
+                     h
+                )
+
+                s3_candleALow := math.min(
+                     s3_candleALow,
+                     l
+                )
+
+        //============================================================
+        // SESSION 3 CANDLE A COMPLETION
+        // 18:30 IST
+        //============================================================
+
+        if ENABLE_SESSION_3 and
+           s3_isAEnd and
+           not s3_AComplete and
+           not na(s3_candleAHigh) and
+           not na(s3_candleALow)
+
+            float rangeA =
+                 s3_candleAHigh -
+                 s3_candleALow
+
+            if rangeA > 0
+
+                s3_fib15 :=
+                     s3_candleAHigh +
+                     rangeA * 0.5
+
+                s3_fib10 :=
+                     s3_candleAHigh
+
+                s3_fib05 :=
+                     s3_candleALow +
+                     rangeA * 0.5
+
+                s3_fib00 :=
+                     s3_candleALow
+
+                s3_fibM05 :=
+                     s3_candleALow -
+                     rangeA * 0.5
+
+                s3_AComplete := true
+
+                s3_candleBStart :=
+                     timestamp(
+                         TZ,
+                         yy,
+                         mo,
+                         dd,
+                         session3CandleBSH, //18,
+                         session3CandleBSM //30
+                     )
+
+                s3_candleBEnd :=
+                     timestamp(
+                         TZ,
+                         yy,
+                         mo,
+                         dd,
+                         session3CandleBEH, //19,
+                         session3CandleBEM //30
+                     )
+
+                //====================================================
+                // SESSION 3 FIB LINES
+                //====================================================
+
+                if SHOW_FIBS
+
+                    if array.size(fib15Lines) >= 90
+                        deleteOldestLine(fib15Lines)
+
+                    if array.size(fib10Lines) >= 90
+                        deleteOldestLine(fib10Lines)
+
+                    if array.size(fib05Lines) >= 90
+                        deleteOldestLine(fib05Lines)
+
+                    if array.size(fib00Lines) >= 90
+                        deleteOldestLine(fib00Lines)
+
+                    if array.size(fibM05Lines) >= 90
+                        deleteOldestLine(fibM05Lines)
+
+                    array.push(
+                         fib15Lines,
+                         line.new(
+                             s3_candleAStart,
+                             s3_fib15,
+                             s3_candleBEnd,
+                             s3_fib15,
+                             xloc=xloc.bar_time,
+                             extend=extend.none,
+                             color=fibTP,
+                             width=2
+                         )
+                    )
+
+                    array.push(
+                         fib10Lines,
+                         line.new(
+                             s3_candleAStart,
+                             s3_fib10,
+                             s3_candleBEnd,
+                             s3_fib10,
+                             xloc=xloc.bar_time,
+                             extend=extend.none,
+                             color=fibEntry,
+                             width=2
+                         )
+                    )
+
+                    array.push(
+                         fib05Lines,
+                         line.new(
+                             s3_candleAStart,
+                             s3_fib05,
+                             s3_candleBEnd,
+                             s3_fib05,
+                             xloc=xloc.bar_time,
+                             extend=extend.none,
+                             color=fibSL,
+                             width=2
+                         )
+                    )
+
+                    array.push(
+                         fib00Lines,
+                         line.new(
+                             s3_candleAStart,
+                             s3_fib00,
+                             s3_candleBEnd,
+                             s3_fib00,
+                             xloc=xloc.bar_time,
+                             extend=extend.none,
+                             color=fibEntry,
+                             width=2
+                         )
+                    )
+
+                    array.push(
+                         fibM05Lines,
+                         line.new(
+                             s3_candleAStart,
+                             s3_fibM05,
+                             s3_candleBEnd,
+                             s3_fibM05,
+                             xloc=xloc.bar_time,
+                             extend=extend.none,
+                             color=fibTP,
+                             width=2
+                         )
+                    )
+
+                //====================================================
+                // SESSION 3 LABELS
+                //====================================================
+
+                if SHOW_LABELS
+
+                    if array.size(fib15Labels) >= 90
+                        deleteOldestLabel(fib15Labels)
+
+                    if array.size(fib10Labels) >= 90
+                        deleteOldestLabel(fib10Labels)
+
+                    if array.size(fib05Labels) >= 90
+                        deleteOldestLabel(fib05Labels)
+
+                    if array.size(fib00Labels) >= 90
+                        deleteOldestLabel(fib00Labels)
+
+                    if array.size(fibM05Labels) >= 90
+                        deleteOldestLabel(fibM05Labels)
+
+                    array.push(
+                         fib15Labels,
+                         label.new(
+                             s3_candleBStart,
+                             s3_fib15,
+                             "1.5 Target | " +
+                             str.tostring(
+                                 s3_fib15,
+                                 format.mintick
+                             ),
+                             xloc=xloc.bar_time,
+                             style=label.style_label_left,
+                             textcolor=color.white,
+                             color=fibTP,
+                             size=size.small
+                         )
+                    )
+
+                    array.push(
+                         fib10Labels,
+                         label.new(
+                             s3_candleBStart,
+                             s3_fib10,
+                             "1.0 BUY | " +
+                             str.tostring(
+                                 s3_fib10,
+                                 format.mintick
+                             ),
+                             xloc=xloc.bar_time,
+                             style=label.style_label_left,
+                             textcolor=color.white,
+                             color=fibEntry,
+                             size=size.small
+                         )
+                    )
+
+                    array.push(
+                         fib05Labels,
+                         label.new(
+                             s3_candleBStart,
+                             s3_fib05,
+                             "0.5 SL | " +
+                             str.tostring(
+                                 s3_fib05,
+                                 format.mintick
+                             ),
+                             xloc=xloc.bar_time,
+                             style=label.style_label_left,
+                             textcolor=color.white,
+                             color=fibSL,
+                             size=size.small
+                         )
+                    )
+
+                    array.push(
+                         fib00Labels,
+                         label.new(
+                             s3_candleBStart,
+                             s3_fib00,
+                             "0.0 SELL | " +
+                             str.tostring(
+                                 s3_fib00,
+                                 format.mintick
+                             ),
+                             xloc=xloc.bar_time,
+                             style=label.style_label_left,
+                             textcolor=color.white,
+                             color=fibEntry,
+                             size=size.small
+                         )
+                    )
+
+                    array.push(
+                         fibM05Labels,
+                         label.new(
+                             s3_candleBStart,
+                             s3_fibM05,
+                             "-0.5 Target | " +
+                             str.tostring(
+                                 s3_fibM05,
+                                 format.mintick
+                             ),
+                             xloc=xloc.bar_time,
+                             style=label.style_label_left,
+                             textcolor=color.white,
+                             color=fibTP,
+                             size=size.small
+                         )
+                    )
+
+        //============================================================
+        // SESSION 3 CANDLE B
+        //============================================================
+
+        if ENABLE_SESSION_3 and
+           s3_isB and
+           s3_AComplete
+
+            bool buyTouch =
+                 h >= s3_fib10
+
+            bool sellTouch =
+                 l <= s3_fib00
+
+            if not s3_buyTriggered and
+               not s3_sellTriggered 
+            //    and not tradeTakenToday
+
+                if buyTouch and not sellTouch
+
+                    s3_buyTriggered := true
+                    // createEntryLabel(t, s3_fib10, "BUY", s3_fib10, s3_fib05, s3_fib15)
+                    createEntryLabel(s3_candleBStart, s3_fib10, "BUY", s3_fib10, s3_fib05, s3_fib15)
+
+
+                else if sellTouch and not buyTouch
+
+                    s3_sellTriggered := true
+                    // createEntryLabel(t, s3_fib00, "SELL", s3_fib00, s3_fib05, s3_fibM05)
+                    createEntryLabel(s3_candleBStart, s3_fib00, "SELL", s3_fib00, s3_fib05, s3_fibM05)
+
+                else if buyTouch and sellTouch
+
+                    if o <= s3_fib05
+                        s3_buyTriggered := true
+                        // createEntryLabel(t, s3_fib10, "BUY", s3_fib10, s3_fib05, s3_fib15)
+                        createEntryLabel(s3_candleBStart, s3_fib10, "BUY", s3_fib10, s3_fib05, s3_fib15)
+
+                    else
+                        s3_sellTriggered := true
+                        // createEntryLabel(t, s3_fib00, "SELL", s3_fib00, s3_fib05, s3_fibM05)
+                        createEntryLabel(s3_candleBStart, s3_fib00, "SELL", s3_fib00, s3_fib05, s3_fibM05)
+
+        //============================================================
+        // SESSION 3 B COMPLETION
+        //============================================================
+
+        if ENABLE_SESSION_3 and
+           hh == session3CandleBEH and //19
+           mm == session3CandleBEM //30
+
+            s3_BComplete := true
+
+
+//====================================================================
+// STRATEGY ENTRY
+//====================================================================
+//
+// IMPORTANT:
+//
+// Session 1, Session 2 and Session 3 have independent signals.
+//
+// However, ONE_TRADE_PER_DAY controls the total number of trades
+// across all three sessions. // disabled
+ //
+// Priority is Session 1 -> Session 2 -> Session 3.
+//====================================================================
+
+bool canEnter =
+     inBacktest 
+     and strategy.position_size == 0 and
+     (
+         not ONE_TRADE_PER_DAY or
+         not tradeTakenToday
+     )
+
+//====================================================================
+// SESSION 1 BUY
+//====================================================================
+
+if ENABLE_SESSION_1 and
+   canEnter and
+   s1_buyTriggered and
+   not s1_tradeTaken
+
+    strategy.entry(
+         id="S1 BUY",
+         direction=strategy.long,
+         qty=ORDER_QTY,
+         limit=s1_fib10,
+         comment="S1 BUY Fib 1.0"
+    )
+
+    strategy.exit(
+         id="S1 BUY EXIT",
+         from_entry="S1 BUY",
+         stop=s1_fib05,
+         limit=s1_fib15,
+         comment="S1 BUY SL/TP"
+    )
+
+    s1_tradeTaken := true
+    tradeTakenToday := true
+
+    totalTrades += 1
+    buyTrades += 1
+
+//====================================================================
+// SESSION 1 SELL
+//====================================================================
+
+if ENABLE_SESSION_1 and
+   canEnter and
+   s1_sellTriggered and
+   not s1_tradeTaken
+
+    strategy.entry(
+         id="S1 SELL",
+         direction=strategy.short,
+         qty=ORDER_QTY,
+         limit=s1_fib00,
+         comment="S1 SELL Fib 0.0"
+    )
+
+    strategy.exit(
+         id="S1 SELL EXIT",
+         from_entry="S1 SELL",
+         stop=s1_fib05,
+         limit=s1_fibM05,
+         comment="S1 SELL SL/TP"
+    )
+
+    s1_tradeTaken := true
+    tradeTakenToday := true
+
+    totalTrades += 1
+    sellTrades += 1
+
+//====================================================================
+// SESSION 2 BUY
+//====================================================================
+
+if ENABLE_SESSION_2 and
+   canEnter and
+   s2_buyTriggered 
+   and not s2_tradeTaken
+
+    strategy.entry(
+         id="S2 BUY",
+         direction=strategy.long,
+         qty=ORDER_QTY,
+         limit=s2_fib10,
+         comment="S2 BUY Fib 1.0"
+    )
+
+    strategy.exit(
+         id="S2 BUY EXIT",
+         from_entry="S2 BUY",
+         stop=s2_fib05,
+         limit=s2_fib15,
+         comment="S2 BUY SL/TP"
+    )
+
+    s2_tradeTaken := true
+    tradeTakenToday := true
+
+    totalTrades += 1
+    buyTrades += 1
+
+//====================================================================
+// SESSION 2 SELL
+//====================================================================
+
+if ENABLE_SESSION_2 and
+   canEnter and
+   s2_sellTriggered 
+   and not s2_tradeTaken
+
+    strategy.entry(
+         id="S2 SELL",
+         direction=strategy.short,
+         qty=ORDER_QTY,
+         limit=s2_fib00,
+         comment="S2 SELL Fib 0.0"
+    )
+
+    strategy.exit(
+         id="S2 SELL EXIT",
+         from_entry="S2 SELL",
+         stop=s2_fib05,
+         limit=s2_fibM05,
+         comment="S2 SELL SL/TP"
+    )
+
+    s2_tradeTaken := true
+    tradeTakenToday := true
+
+    totalTrades += 1
+    sellTrades += 1
+
+//====================================================================
+// SESSION 3 BUY
+//====================================================================
+
+if ENABLE_SESSION_3 and
+   canEnter and
+   s3_buyTriggered and
+   not s3_tradeTaken
+
+    strategy.entry(
+         id="S3 BUY",
+         direction=strategy.long,
+         qty=ORDER_QTY,
+         limit=s3_fib10,
+         comment="S3 BUY Fib 1.0"
+    )
+
+    strategy.exit(
+         id="S3 BUY EXIT",
+         from_entry="S3 BUY",
+         stop=s3_fib05,
+         limit=s3_fib15,
+         comment="S3 BUY SL/TP"
+    )
+
+    s3_tradeTaken := true
+    tradeTakenToday := true
+
+    totalTrades += 1
+    buyTrades += 1
+
+//====================================================================
+// SESSION 3 SELL
+//====================================================================
+
+if ENABLE_SESSION_3 and
+   canEnter and
+   s3_sellTriggered and
+   not s3_tradeTaken
+
+    strategy.entry(
+         id="S3 SELL",
+         direction=strategy.short,
+         qty=ORDER_QTY,
+         limit=s3_fib00,
+         comment="S3 SELL Fib 0.0"
+    )
+
+    strategy.exit(
+         id="S3 SELL EXIT",
+         from_entry="S3 SELL",
+         stop=s3_fib05,
+         limit=s3_fibM05,
+         comment="S3 SELL SL/TP"
+    )
+
+    s3_tradeTaken := true
+    tradeTakenToday := true
+
+    totalTrades += 1
+    sellTrades += 1
+
+//====================================================================
+// TRADE RESULT TRACKING
+//====================================================================
+
+var int previousClosedTrades = 0
+
+if strategy.closedtrades > previousClosedTrades
+
+    int lastTrade =
+         strategy.closedtrades - 1
+
+    float tradeProfit =
+         strategy.closedtrades.profit(
+             lastTrade
+         )
+
+    string tradeEntryID =
+         strategy.closedtrades.entry_id(
+             lastTrade
+         )
+
+    if str.contains(tradeEntryID, "BUY")
+
+        if tradeProfit > 0
+            buyWins += 1
+        else
+            buyLosses += 1
+
+    if str.contains(tradeEntryID, "SELL")
+
+        if tradeProfit > 0
+            sellWins += 1
+        else
+            sellLosses += 1
+
+    previousClosedTrades :=
+         strategy.closedtrades
+
+//====================================================================
+// BACKGROUND — ALL THREE SESSIONS
+//====================================================================
+
+bool s1_currentA =
+     ENABLE_SESSION_1 and
+     (
+         (hour(time, TZ) == session1CandleASH and minute(time, TZ) >= session1CandleASM) or
+         (hour(time, TZ) == session1CandleAEH and minute(time, TZ) <  session1CandleAEM)
+     )
+
+bool s1_currentB =
+     ENABLE_SESSION_1 and
+     (
+         (hour(time, TZ) == session1CandleBSH and minute(time, TZ) >= session1CandleBSM) or
+         (hour(time, TZ) == session1CandleBEH and minute(time, TZ) <  session1CandleBEM)
+     )
+
+bool s2_currentA =
+     ENABLE_SESSION_2 and
+     (
+         (hour(time, TZ) == session2CandleASH and minute(time, TZ) >= session2CandleASM) or
+         (hour(time, TZ) == session2CandleAEH and minute(time, TZ) < session2CandleAEM)
+     )
+
+bool s2_currentB =
+     ENABLE_SESSION_2 and
+     (
+         (hour(time, TZ) == session2CandleBSH and minute(time, TZ) >= session2CandleBSM) or
+         (hour(time, TZ) == session2CandleBEH and minute(time, TZ) < session2CandleBEM)
+     )
+
+bool s3_currentA =
+     ENABLE_SESSION_3 and
+     (
+         (hour(time, TZ) == session3CandleASH and minute(time, TZ) >= session3CandleASM) or
+         (hour(time, TZ) == session3CandleAEH and minute(time, TZ) < session3CandleAEM)
+     )
+
+bool s3_currentB =
+     ENABLE_SESSION_3 and
+     (
+         (hour(time, TZ) == session3CandleBSH and minute(time, TZ) >= session3CandleBSM) or
+         (hour(time, TZ) == session3CandleBEH and minute(time, TZ) < session3CandleBEM)
+     )
+
+// Candle A = blue
+// Candle B = green
+
+color sessionBackground =
+     s1_currentA or
+     s2_currentA or
+     s3_currentA
+     ? color.new(colorBlue, 88)
+     :
+     s1_currentB or
+     s2_currentB or
+     s3_currentB
+     ? color.new(colorGreen, 88)
+     : na
+
+bgcolor(
+     SHOW_BACKGROUND
+     ? sessionBackground
+     : na
+)
+
+ 

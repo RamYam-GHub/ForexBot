@@ -1,0 +1,12 @@
+# secrets and local configuration
+.env
+*.key
+
+# runtime data: member database, MT5 terminal copies, photos, logs, bot state
+data/
+
+# Python / tooling
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/

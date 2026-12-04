@@ -1,0 +1,68 @@
+/* ---------- tooltips on form labels ---------- */
+label[data-tip] { position: relative; }
+label[data-tip] .ti { display: inline-block; margin-left: 4px; color: #8c959f; font-size: 11px; cursor: help; }
+label[data-tip]:hover::after {
+  content: attr(data-tip);
+  position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 30;
+  width: max-content; max-width: 320px; padding: 8px 10px; border-radius: 6px;
+  background: #1f2328; color: #fff; font-size: 12px; line-height: 1.45; white-space: normal;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .2); pointer-events: none;
+}
+
+/* ---------- strategy details & trade plan ---------- */
+#guide { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
+.g-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin-bottom: 14px; flex-wrap: wrap; }
+.g-tabs button { border: none; border-bottom: 2px solid transparent; border-radius: 0; background: none;
+                 padding: 8px 12px; color: var(--muted); }
+.g-tabs button.active { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+.g-card { border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px; margin-bottom: 14px; }
+.g-card h3 { margin: 0 0 8px; font-size: 15px; }
+.g-card p, .g-card li { margin: 5px 0; line-height: 1.5; }
+.g-card ol, .g-card ul { padding-left: 20px; margin: 6px 0; }
+.g-card code { background: #f6f8fa; padding: 0 4px; border-radius: 4px; font-size: 12.5px; }
+.g-formula { font: 12.5px/1.6 ui-monospace, Consolas, monospace; background: #f6f8fa; padding: 8px 12px;
+             border-radius: 6px; margin: 8px 0; white-space: pre-wrap; }
+.g-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 860px) { .g-two { grid-template-columns: 1fr; } }
+.g-opt { border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; }
+.g-opt.selected { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.g-opt h4 { margin: 0 0 6px; font-size: 14px; }
+.g-tag { font-size: 11px; background: var(--accent); color: #fff; border-radius: 99px; padding: 1px 8px;
+         margin-left: 6px; font-weight: 500; vertical-align: middle; }
+.g-warn { background: #fff8c5; color: #7d4e00; padding: 8px 10px; border-radius: 6px; margin: 8px 0; }
+.g-ok { background: #dafbe1; color: #116329; padding: 8px 10px; border-radius: 6px; margin: 8px 0; }
+.g-note { color: var(--muted); font-size: 12.5px; }
+.g-legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin: 4px 0 6px; }
+.g-legend i { display: inline-block; width: 16px; height: 3px; vertical-align: middle; margin-right: 5px; border-radius: 2px; }
+table.g-table { margin: 8px 0; }
+table.g-table th, table.g-table td { padding: 5px 10px; }
+table.g-table td.num, table.g-table th.num { text-align: right; }
+tr.g-hl td { background: #ddf4ff; }
+.g-chart { width: 100%; height: auto; display: block; }
+
+/* ---------- timeframe recommendations ---------- */
+.g-rate { display: inline-block; padding: 0 8px; border-radius: 2em; font-size: 11.5px; font-weight: 600; line-height: 20px; border: 1px solid; }
+.g-r-good { color: #1a7f37; background: #dafbe1; border-color: #4ac26b; }
+.g-r-ok { color: #0969da; background: #ddf4ff; border-color: #54aeff; }
+.g-r-weak { color: #9a6700; background: #fff8c5; border-color: #d4a72c; }
+.g-r-avoid { color: #d1242f; background: #ffebe9; border-color: #ff8182; }
+
+/* ---------- trade plan preview (New bot form) ---------- */
+.tp-box { margin-top: 14px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; }
+.tp-box > summary { cursor: pointer; padding: 8px 12px; font-weight: 600; font-size: 13px; background: var(--subtle);
+                    border-radius: var(--radius); }
+.tp-box[open] > summary { border-bottom: 1px solid var(--line); border-radius: var(--radius) var(--radius) 0 0; }
+.tp-head { display: flex; align-items: center; gap: 10px; padding: 8px 12px 0; }
+.tp-tabs { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.tp-tabs button { border: none; border-radius: 0; min-height: 26px; box-shadow: none; }
+.tp-tabs button + button { border-left: 1px solid var(--line); }
+.tp-tabs button.on { background: var(--accent-subtle); color: var(--accent); font-weight: 600; }
+.tp-msg { font-size: 12px; }
+.tp-body { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(240px, 1fr); gap: 12px; padding: 8px 12px 12px; }
+@media (max-width: 1000px) { .tp-body { grid-template-columns: 1fr; } }
+.tp-svg { width: 100%; height: auto; display: block; }
+.tp-facts { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
+.tp-fact { display: flex; flex-direction: column; border-left: 3px solid var(--line); padding: 2px 8px; }
+.tp-fact span { font-size: 11px; color: var(--muted); }
+.tp-fact b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.tp-warn { background: #fff8c5; color: #7d4e00; border-radius: var(--radius); padding: 6px 8px; font-size: 12px; }

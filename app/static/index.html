@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dashboard · Forex Bot</title>
+<link rel="stylesheet" href="/static/theme.css?v=21">
+<style>
+  .bulk-bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:0 0 10px; padding:8px 12px;
+              border:1px solid #b6e3ff; background:var(--accent-subtle); border-radius:var(--radius); }
+  .bulk-bar[hidden] { display:none; }
+  #bots input[type=checkbox] { width:16px; height:16px; cursor:pointer; vertical-align:middle; }
+  #events { max-height:320px; overflow:auto; font:12px/1.6 var(--mono); }
+  #positions tr[data-ticket] { cursor:pointer; }
+  #positions tr.selected > td { background:var(--accent-subtle); }
+  #positions tr.selected > td:first-child { box-shadow:inset 3px 0 0 var(--accent); }
+  .sec-head { display:flex; align-items:center; gap:10px; }
+  .sec-head .spacer { flex:1; }
+  h2.sec-head { padding-top:6px; padding-bottom:6px; }
+  h2 .sm { font-weight:500; }
+  .tabs-mini { display:inline-flex; border:1px solid var(--line); border-radius:var(--radius); overflow:hidden; }
+  .tabs-mini button { border:none; border-radius:0; min-height:26px; padding:0 10px; font-size:12px; box-shadow:none; }
+  .tabs-mini button + button { border-left:1px solid var(--line); }
+  .tabs-mini button.on { background:var(--accent-subtle); color:var(--accent); font-weight:600; }
+  .empty { padding:18px; text-align:center; }
+  td.actions { text-align:right; }
+</style>
+<link rel="stylesheet" href="/static/datatable.css?v=14">
+<link rel="stylesheet" href="/static/assistant.css?v=1">
+</head>
+<body>
+<header>
+  <h1><span class="logo">₣</span>Forex Bot <span class="crumb">/ Dashboard</span></h1>
+  <span id="broker" class="badge">…</span>
+  <div class="stat"><span class="muted">Balance</span> <b id="balance">–</b></div>
+  <div class="stat"><span class="muted">Equity</span> <b id="equity">–</b></div>
+  <span style="flex:1"></span>
+</header>
+<script src="/static/shell.js?v=19"></script>
+<main>
+  <section id="sec-bots">
+    <h2 class="sec-head">Bots <span id="botCount" class="muted"></span>
+      <span class="spacer"></span>
+      <span class="tabs-mini" role="group" aria-label="Show bots">
+        <button type="button" data-f="active" class="on">Active</button>
+        <button type="button" data-f="all">All</button>
+      </span>
+      <a class="sm" href="/strategies"><button type="button" class="primary sm">+ New bot</button></a>
+    </h2>
+    <div id="bulkBar" class="bulk-bar" hidden>
+      <b id="bulkCount"></b>
+      <button type="button" id="bulkStart" class="primary sm" title="Start every selected bot that is stopped">Start selected</button>
+      <button type="button" id="bulkStop" class="sm" title="Stop every selected bot that is running">Stop selected</button>
+      <button type="button" id="bulkClear" class="sm">Clear selection</button>
+      <span id="bulkMsg" class="muted"></span>
+    </div>
+    <div class="scroll"><table id="bots" data-dt="bots" data-page-size="10"></table></div>
+  </section>
+
+  <section id="sec-positions">
+    <h2>Open positions <span class="muted">· click a row for the live chart</span></h2>
+    <div class="scroll"><table id="positions" data-dt="positions" data-page-size="10" data-dt-sum="Lots,Profit"></table></div>
+  </section>
+
+  <section id="sec-log">
+    <h2 class="sec-head">Engine log <span id="evCount" class="muted"></span><span class="spacer"></span>
+      <button type="button" class="sm danger" id="clearLog" title="Remove all entries from this log">Clear log</button></h2>
+    <div id="events"></div>
+  </section>
+</main>
+
+<script src="/static/common.js?v=15"></script>
+<script>
+let botFilter = localStorage.getItem("botFilter") || "active";
+document.querySelectorAll("[data-f]").forEach(b => {
+  b.classList.toggle("on", b.dataset.f === botFilter);
+  b.onclick = () => { botFilter = b.dataset.f; localStorage.setItem("botFilter", botFilter);
+    document.querySelectorAll("[data-f]").forEach(x => x.classList.toggle("on", x === b)); refresh(); };
+});
+window.onApiKeyChange = () => refresh();
+
+async function refresh() {
+  try {
+    await refreshHeader();
+
+    const [all, pos, ev] = await Promise.all([api("/api/bots"), api("/api/positions"), api("/api/events?limit=200")]);
+    const openBy = {};
+    pos.forEach(p => { openBy[p.magic] = (openBy[p.magic] || 0) + 1; });
+    const running = all.filter(b => b.enabled);
+    const bots = (botFilter === "active" ? running : all.slice().sort((a, b) => b.enabled - a.enabled));
+    $("#botCount").textContent = `· ${running.length} running of ${all.length}`;
+    // selection: keep only bots that are in the current list
+    lastView = bots;
+    for (const id of [...selected]) if (!bots.some(b => b.id === id)) selected.delete(id);
+    const allBox = el("input", { type: "checkbox", id: "selAll", title: "Select all bots in this list", "aria-label": "Select all bots",
+                                 onchange: e => { bots.forEach(b => e.target.checked ? selected.add(b.id) : selected.delete(b.id));
+                                                  document.querySelectorAll("#bots input.bsel").forEach(c => { c.checked = e.target.checked; });
+                                                  updateBulk(); } });
+    allBox.checked = bots.length > 0 && bots.every(b => selected.has(b.id));
+    allBox.indeterminate = !allBox.checked && bots.some(b => selected.has(b.id));
+    table($("#bots"), [allBox, "Name", "Symbol", "TF", "Strategy", "Size", "SL/TP/Trail", "Open", "Magic", "Status", ""],
+      bots.map(b => el("tr", {},
+        el("td", {}, (() => { const c = el("input", { type: "checkbox", class: "bsel", "aria-label": "Select " + b.name,
+                                                       onchange: e => { e.target.checked ? selected.add(b.id) : selected.delete(b.id); syncAllBox(); updateBulk(); } });
+                              c.checked = selected.has(b.id); return c; })()),
+        el("td", {}, b.name), el("td", {}, b.symbol), el("td", {}, b.timeframe),
+        el("td", { title: JSON.stringify(b.params) }, el("a", { href: `/strategies?s=${encodeURIComponent(b.strategy)}` }, b.strategy)),
+        el("td", {}, b.risk_percent ? b.risk_percent + "%" : b.lots + " lot"),
+        el("td", {}, `${b.sl_pips} / ${b.tp_pips ?? "–"} / ${b.trail_pips ?? "–"}`),
+        el("td", {}, openBy[b.magic] || 0),
+        el("td", {}, b.magic),
+        el("td", {}, el("span", { class: "badge " + (b.enabled ? "on" : "") }, b.enabled ? "running" : "stopped")),
+        el("td", { class: "actions" },
+          el("button", { class: "sm", onclick: () => act(`/api/bots/${b.id}/${b.enabled ? "stop" : "start"}`) }, b.enabled ? "Stop" : "Start"), " ",
+          el("a", { href: `/strategies?edit=${b.id}` }, el("button", { class: "sm", type: "button" }, "Edit")), " ",
+          el("button", { class: "sm", onclick: () => confirm(`Delete ${b.name}?`) && act(`/api/bots/${b.id}`, "DELETE") }, "Delete")))));
+    $("#bots tr:first-child th").dataset.dtNosort = "";
+    updateBulk();
+    if (!bots.length) $("#bots").append(el("tr", {}, el("td", { colspan: 11, class: "muted empty" },
+      botFilter === "active" ? (all.length ? `No running bots. ${all.length} stopped. Switch to "All" to start one.` : "No bots yet. ")
+                             : "No bots yet. ",
+      all.length ? "" : el("a", { href: "/strategies" }, "Create your first bot →"))));
+
+    const botBy = Object.fromEntries(all.map(b => [b.magic, b.name]));
+    table($("#positions"), ["Ticket", "Bot", "Symbol", "Side", "Lots", "Open", "SL", "TP", "Profit", "Magic", ""],
+      pos.map(p => el("tr", { "data-ticket": p.ticket, class: window.PositionChart?.current === p.ticket ? "selected" : "",
+                             onclick: ev => { if (ev.target.closest("button")) return; window.PositionChart?.open(p.ticket); } },
+        el("td", {}, p.ticket), el("td", {}, botBy[p.magic] || (p.magic ? `Deleted bot (magic ${p.magic})` : "Manual trade")), el("td", {}, p.symbol), el("td", {}, p.side), el("td", {}, p.volume),
+        el("td", {}, p.open_price), el("td", {}, p.sl ?? "–"), el("td", {}, p.tp ?? "–"),
+        el("td", { class: signCls(p.profit) }, money(p.profit)), el("td", {}, p.magic),
+        el("td", { class: "actions" }, el("button", { class: "sm", onclick: () => act(`/api/positions/${p.ticket}/close`) }, "Close")))));
+    if (!pos.length) $("#positions").append(el("tr", {}, el("td", { colspan: 11, class: "muted empty" }, "No open positions")));
+
+    $("#evCount").textContent = ev.length ? `· ${ev.length} entries` : "";
+    $("#events").replaceChildren(...ev.map(e => el("div", { class: e.level === "error" ? "neg" : "" },
+      `${e.time}  ${e.bot ? "[" + e.bot + "] " : ""}${e.message}`)));
+  } catch (e) { /* header shows the error */ }
+}
+
+// ---------------------------------------------------------------- select bots, start / stop them together
+const selected = new Set();
+let lastView = [], bulkBusy = false;
+function syncAllBox() {
+  const box = $("#selAll"); if (!box) return;
+  box.checked = lastView.length > 0 && lastView.every(b => selected.has(b.id));
+  box.indeterminate = !box.checked && lastView.some(b => selected.has(b.id));
+}
+function updateBulk() {
+  const sel = lastView.filter(b => selected.has(b.id));
+  const stopped = sel.filter(b => !b.enabled).length, running = sel.length - stopped;
+  $("#bulkBar").hidden = !sel.length && !bulkBusy;
+  $("#bulkCount").textContent = `${sel.length} selected`;
+  $("#bulkStart").textContent = stopped ? `▶ Start ${stopped} stopped` : "Start selected";
+  $("#bulkStop").textContent = running ? `⏸ Stop ${running} running` : "Stop selected";
+  $("#bulkStart").disabled = bulkBusy || !stopped || document.body.classList.contains("fb-locked");
+  $("#bulkStop").disabled = bulkBusy || !running || document.body.classList.contains("fb-locked");
+  $("#bulkClear").disabled = bulkBusy;
+}
+async function runBulk(action) {
+  const targets = lastView.filter(b => selected.has(b.id) && b.enabled === (action === "stop"));
+  if (!targets.length) return;
+  const verb = action === "start" ? "Start" : "Stop";
+  const note = action === "start"
+    ? "They begin trading on your active account at their next signal."
+    : "They stop opening new trades. Open positions stay open with their SL/TP and are still managed.";
+  if (!confirm(`${verb} ${targets.length} bot(s)?
+
+${note}`)) return;
+  bulkBusy = true; updateBulk();
+  let done = 0; const failed = [];
+  const queue = targets.slice();
+  const worker = async () => {
+    for (let b; (b = queue.shift()); ) {
+      try { await api(`/api/bots/${b.id}/${action}`, { method: "POST" }); }
+      catch (e) { failed.push(`${b.name}: ${e.message}`); }
+      $("#bulkMsg").textContent = `${verb === "Start" ? "Starting" : "Stopping"}… ${++done} / ${targets.length}`;
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  bulkBusy = false; selected.clear(); $("#bulkMsg").textContent = "";
+  const ok = targets.length - failed.length;
+  window.notify?.({ type: failed.length ? "error" : "success",
+                    title: `${ok} bot(s) ${action === "start" ? "started" : "stopped"}`,
+                    message: failed.length ? `${failed.length} failed: ${failed.slice(0, 3).join("; ")}${failed.length > 3 ? "…" : ""}` : "" });
+  refresh();
+}
+$("#bulkStart").onclick = () => runBulk("start");
+$("#bulkStop").onclick = () => runBulk("stop");
+$("#bulkClear").onclick = () => { selected.clear(); document.querySelectorAll("#bots input.bsel").forEach(c => { c.checked = false; }); syncAllBox(); updateBulk(); };
+
+async function act(path, method = "POST") {
+  try { await api(path, { method }); } catch (e) { alert(e.message); }
+  refresh();
+}
+
+$("#clearLog").onclick = async () => {
+  if (!confirm("Clear the engine log?\n\nAll entries shown here will be removed. This cannot be undone. "
+               + "Bots, trades and the trade history are not affected.")) return;
+  try { const r = await api("/api/events/clear", { method: "POST" }); refresh(); }
+  catch (e) { alert(e.message); }
+};
+
+refresh();
+setInterval(refresh, 3000);
+</script>
+<link rel="stylesheet" href="/static/position_chart.css?v=17">
+<script src="/static/position_chart.js?v=20"></script>
+<script src="/static/datatable.js?v=14"></script>
+<script src="/static/assistant.js?v=2"></script>
+</body>
+</html>

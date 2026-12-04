@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Strategies · Forex Bot</title>
+<link rel="stylesheet" href="/static/theme.css?v=21">
+<link rel="stylesheet" href="/static/strategy_guide.css?v=15">
+<link rel="stylesheet" href="/static/recs.css?v=13">
+<style>
+  .st-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:12px; }
+  .st-card { text-align:left; display:flex; flex-direction:column; gap:6px; padding:12px 14px; min-height:0; height:auto;
+             border:1px solid var(--line); border-radius:var(--radius); background:#fff; font-weight:400; cursor:pointer; }
+  .st-card:hover { background:var(--subtle); border-color:#afb8c1; }
+  .st-card.active { border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent); background:#fff; }
+  .st-card .st-name { font:600 14px var(--mono); display:flex; align-items:center; gap:8px; }
+  .st-card .st-name .check { margin-left:auto; color:var(--accent); visibility:hidden; }
+  .st-card.active .st-name .check { visibility:visible; }
+  .st-card .st-desc { color:var(--muted); font-size:12.5px; line-height:1.45; }
+  .st-tfs { display:flex; flex-wrap:wrap; gap:3px; margin-top:2px; }
+  .st-tf { font-size:11px; padding:0 6px; line-height:18px; border-radius:2em; border:1px solid var(--line); color:var(--muted); }
+  .st-tf.good { color:#1a7f37; background:#dafbe1; border-color:#4ac26b; }
+  .st-tf.ok { color:#0969da; background:#ddf4ff; border-color:#54aeff; }
+  .st-tf.weak { color:#9a6700; background:#fff8c5; border-color:#d4a72c; }
+  .st-tf.avoid { color:#d1242f; background:#ffebe9; border-color:#ff8182; text-decoration:line-through; }
+  .st-meta { display:flex; gap:6px; flex-wrap:wrap; font-size:11.5px; color:var(--muted); }
+  .st-meta .badge { font-size:11px; line-height:18px; }
+  #guide { margin-top:0; border-top:none; padding-top:0; }
+  h2 .crumbsel { font:600 13px var(--mono); color:var(--accent); }
+  .bt-sync { margin-left:auto; }
+  #formMsg a { margin-left:6px; }
+  .name-auto { font-size:11px; font-weight:400; color:var(--muted); line-height:1.3; }
+  .name-auto:empty { display:none; }
+  .name-auto a { cursor:pointer; }
+  .edit-banner { background:var(--accent-subtle); border:1px solid #54aeff66; border-radius:var(--radius); padding:6px 12px; margin-bottom:12px; font-size:13px; }
+</style>
+<link rel="stylesheet" href="/static/datatable.css?v=14">
+<link rel="stylesheet" href="/static/assistant.css?v=1">
+</head>
+<body>
+<header>
+  <h1><span class="logo">₣</span>Forex Bot <span class="crumb">/ Strategies</span></h1>
+  <span id="broker" class="badge">…</span>
+  <div class="stat"><span class="muted">Balance</span> <b id="balance">–</b></div>
+  <div class="stat"><span class="muted">Equity</span> <b id="equity">–</b></div>
+  <span style="flex:1"></span>
+</header>
+<script src="/static/shell.js?v=19"></script>
+<main>
+  <section id="sec-pick">
+    <h2>Strategies <span class="muted">· pick one to see how it trades, create a bot and backtest it</span></h2>
+    <div id="stList" class="st-grid"><span class="muted">Loading…</span></div>
+  </section>
+
+  <section id="sec-new">
+    <h2 id="formTitle">New bot</h2>
+    <div id="editBanner" class="edit-banner" hidden></div>
+    <form id="botForm">
+      <div class="grid">
+        <label>Name <input name="name" value="" placeholder="Symbol Timeframe Strategy">
+          <span class="name-auto" id="nameAuto"></span></label>
+        <label>Symbol <input name="symbol" value="EURUSD"></label>
+        <label>Timeframe <select name="timeframe">
+          <option>M1</option><option>M5</option><option selected>M15</option><option>M30</option>
+          <option>H1</option><option>H4</option><option>D1</option></select></label>
+        <label>Strategy <select name="strategy" class="strategySelect"></select></label>
+        <label>Lots <input name="lots" type="number" step="0.01" value="0.01"></label>
+        <label>Risk % (overrides lots) <input name="risk_percent" type="number" step="0.1"></label>
+        <label>SL pips <input name="sl_pips" type="number" step="0.1" value="20"></label>
+        <label>TP pips <input name="tp_pips" type="number" step="0.1" value="40"></label>
+        <label>Trailing pips <input name="trail_pips" type="number" step="0.1" value="15"></label>
+        <label>Trail activation pips <input name="trail_activation_pips" type="number" step="0.1" value="10"></label>
+        <label>Trail step pips <input name="trail_step_pips" type="number" step="0.1" value="1"></label>
+        <label>Max positions <input name="max_positions" type="number" value="1"></label>
+        <label>Close on opposite <select name="close_on_opposite"><option value="true">Yes</option><option value="false">No</option></select></label>
+        <label>Trading hours (UTC) <input name="trade_hours" placeholder="any time, e.g. 07:00-20:00"></label>
+        <label>Time stop (candles) <input name="max_hold_bars" type="number" min="1" placeholder="off"></label>
+        <label>Break-even at R <input name="breakeven_r" type="number" step="0.1" min="0.1" placeholder="off"></label>
+      </div>
+      <label style="margin-top:10px">Strategy params (JSON) <textarea name="params" rows="2" class="paramsBox">{}</textarea></label>
+      <div class="row">
+        <button class="primary" type="submit" id="saveBtn">Create bot</button>
+        <button type="button" id="cancelEdit" hidden>Cancel edit</button>
+        <span id="formMsg" class="muted"></span>
+      </div>
+    </form>
+  </section>
+
+  <section id="sec-ideas" class="ideas">
+    <h2 class="row" style="margin-top:-16px">💡 Improvement ideas <span class="crumbsel" id="ideasName"></span>
+      <span class="muted">· from research and backtests. Test before you apply; every change is logged and can be undone</span>
+      <a href="/advisor" style="margin-left:auto;font-weight:500;font-size:13px">Recommendations log →</a></h2>
+    <div class="idea-bar">
+      <label>Apply to <select id="ideaTarget"></select></label>
+      <button type="button" id="ideaTest" title="Backtest the selected ideas together against the current settings">Test selected</button>
+      <button type="button" class="primary" id="ideaApply">Apply selected</button>
+      <button type="button" class="danger" id="ideaRemove" title="Undo the selected applied ideas: only the settings they changed go back">Remove selected</button>
+      <button type="button" id="ideaRun" title="Run the advisor study for all bots now">Re-study bots</button>
+      <span id="ideaMsg" class="muted"></span>
+    </div>
+    <div id="ideaFound"></div>
+    <div class="idea-sub">Ideas for this strategy <span class="muted" style="text-transform:none;font-weight:400">· tick one or more</span></div>
+    <div id="ideaList" class="idea-list"></div>
+    <div id="ideaResult" class="idea-result"></div>
+  </section>
+
+  <section id="sec-details">
+    <h2>Strategy details &amp; trade plan <span class="crumbsel" id="detailsName"></span>
+      <span class="muted">· uses the bot settings above and the live price</span></h2>
+    <div id="guide"></div>
+  </section>
+
+  <section id="sec-backtest">
+    <h2 class="row" style="margin-top:-16px">Backtest <span class="crumbsel" id="btName"></span>
+      <button type="button" class="sm bt-sync" id="btSync" title="Copy symbol, timeframe, params and SL/TP/trailing from the bot form">↓ Use bot settings</button></h2>
+    <form id="btForm">
+      <div class="grid">
+        <label>Strategy <select name="strategy" class="strategySelect"></select></label>
+        <label>Source <select name="source"><option value="broker">Broker history</option><option value="csv">CSV in data/</option></select></label>
+        <label>Symbol <input name="symbol" value="EURUSD"></label>
+        <label>Timeframe <select name="timeframe">
+          <option>M1</option><option>M5</option><option selected>M15</option><option>M30</option><option>H1</option><option>H4</option><option>D1</option></select></label>
+        <label>Bars <input name="bars" type="number" value="5000"></label>
+        <label>CSV file <input name="csv_file" placeholder="EURUSD_M15.csv"></label>
+        <label>SL pips <input name="sl_pips" type="number" step="0.1" value="20"></label>
+        <label>TP pips <input name="tp_pips" type="number" step="0.1" value="40"></label>
+        <label>Trailing pips <input name="trail_pips" type="number" step="0.1" value="15"></label>
+        <label>Trail activation <input name="trail_activation_pips" type="number" step="0.1" value="10"></label>
+        <label>Spread pips <input name="spread_pips" type="number" step="0.1" placeholder="live spread"></label>
+        <label>Commission pips <input name="commission_pips" type="number" step="0.1" value="0"></label>
+        <label>Lots <input name="lots" type="number" step="0.01" value="1"></label>
+        <label>Close on opposite <select name="close_on_opposite"><option value="true">Yes</option><option value="false">No</option></select></label>
+        <label>Trading hours (UTC) <input name="trade_hours" placeholder="any time"></label>
+        <label>Time stop (candles) <input name="max_hold_bars" type="number" min="1" placeholder="off"></label>
+        <label>Break-even at R <input name="breakeven_r" type="number" step="0.1" min="0.1" placeholder="off"></label>
+      </div>
+      <label style="margin-top:10px">Strategy params (JSON) <textarea name="params" rows="2" class="paramsBox">{}</textarea></label>
+      <div class="row"><button class="primary" type="submit">Run backtest</button><span id="btMsg" class="muted"></span></div>
+    </form>
+    <div id="btStats" class="grid" style="margin-top:14px"></div>
+    <svg id="btChart" viewBox="0 0 800 180" style="width:100%;height:180px;margin-top:10px" role="img" aria-label="Equity curve"></svg>
+    <div class="scroll"><table id="btTrades" data-dt="bt-trades" data-page-size="25"></table></div>
+  </section>
+</main>
+
+<script src="/static/common.js?v=15"></script>
+<script src="/static/recs.js?v=13"></script>
+<script>
+const bf = $("#botForm"), btf = $("#btForm");
+const params = new URLSearchParams(location.search);
+let editingId = null, current = null, bots = [];
+const LIMITED = window.FB_ME?.role !== "admin";     // members: no Improvement ideas / Details & trade plan
+if (LIMITED) { $("#sec-ideas").hidden = true; $("#sec-details").hidden = true; }
+const RATE_ORDER = ["M1", "M5", "M15", "M30", "H1", "H4", "D1"];
+
+function setUrl() {
+  const u = new URL(location.href);
+  u.searchParams.set("s", current);
+  if (editingId) u.searchParams.set("edit", editingId); else u.searchParams.delete("edit");
+  history.replaceState(null, "", u.pathname + "?" + u.searchParams + location.hash);
+}
+
+function renderCards() {
+  $("#stList").replaceChildren(...strategies.map(s => {
+    const adv = s.tf_advice || {}, used = bots.filter(b => b.strategy === s.name);
+    const tfs = (s.timeframes || RATE_ORDER).map(t => el("span", { class: "st-tf " + (adv[t]?.rating || ""),
+      title: adv[t] ? `${t}: ${adv[t].rating.toUpperCase()} — ${adv[t].summary}` : t }, t));
+    return el("button", { type: "button", class: "st-card" + (s.name === current ? " active" : ""), "aria-pressed": String(s.name === current),
+                          onclick: () => { selectStrategy(s.name); $("#sec-new").scrollIntoView({ behavior: "smooth" }); } },
+      el("span", { class: "st-name" }, s.name, el("span", { class: "check" }, "✓ selected")),
+      el("span", { class: "st-desc" }, s.description),
+      el("span", { class: "st-tfs", title: "Timeframe ratings from the backtests (see Timeframe tips)" }, ...tfs),
+      el("span", { class: "st-meta" },
+        s.sets_own_stops ? el("span", { class: "badge" }, "sets its own SL/TP") : "",
+        s.timeframes ? el("span", { class: "badge" }, s.timeframes.join("/") + " only") : "",
+        el("span", {}, used.length ? `${used.length} bot${used.length > 1 ? "s" : ""} (${used.filter(b => b.enabled).length} running)` : "no bots yet")));
+  }));
+}
+
+// ---------------------------------------------------------------- automatic bot name
+// "XAUUSD M15 Donchian Breakout": follows Symbol / Timeframe / Strategy until you type your own name.
+const ACRONYMS = { sma: "SMA", rsi: "RSI", ema: "EMA", adx: "ADX", fib: "Fib", macd: "MACD", atr: "ATR" };
+const prettyStrategy = n => String(n || "").split("_").map(w => ACRONYMS[w] || (w[0] || "").toUpperCase() + w.slice(1)).join(" ");
+let nameAuto = true;
+function autoName(sym = bf.elements.symbol.value, tf = bf.elements.timeframe.value, st = bf.elements.strategy.value) {
+  const base = [String(sym || "").trim().toUpperCase(), tf, prettyStrategy(st)].filter(Boolean).join(" ");
+  const taken = new Set(bots.filter(b => b.id !== editingId).map(b => b.name.toLowerCase()));
+  if (!taken.has(base.toLowerCase())) return base;
+  for (let i = 2; i < 100; i++) if (!taken.has(`${base} #${i}`.toLowerCase())) return `${base} #${i}`;
+  return base;
+}
+function updateName() {
+  if (nameAuto) bf.elements.name.value = autoName();
+  const a = $("#nameAuto");
+  if (nameAuto) a.replaceChildren("Auto name: follows symbol, timeframe and strategy. Type to rename.");
+  else a.replaceChildren("Custom name · ", el("a", { onclick: () => { nameAuto = true; updateName(); bf.dispatchEvent(new Event("change")); } },
+    "use auto name (" + autoName() + ")"));
+}
+bf.elements.name.addEventListener("input", () => {
+  const v = bf.elements.name.value.trim();
+  nameAuto = v === "" || v === autoName();
+  updateName();
+});
+bf.elements.name.addEventListener("blur", () => { if (!bf.elements.name.value.trim()) { nameAuto = true; updateName(); } });
+for (const k of ["symbol", "timeframe", "strategy"]) {
+  bf.elements[k].addEventListener("input", updateName);
+  bf.elements[k].addEventListener("change", updateName);
+}
+
+/** Select a strategy everywhere: cards, bot form, backtest form, details panel. */
+function selectStrategy(name, { keepParams = false } = {}) {
+  const s = strategies.find(x => x.name === name) || strategies[0];
+  if (!s) return;
+  current = s.name;
+  for (const f of [bf, btf]) {
+    f.elements.strategy.value = s.name;
+    if (!(keepParams && f === bf)) f.elements.params.value = JSON.stringify(s.default_params || {});
+    if (s.timeframes && !s.timeframes.includes(f.elements.timeframe.value)) f.elements.timeframe.value = s.timeframes[0];
+  }
+  if (s.sets_own_stops) btf.elements.close_on_opposite.value = "false";
+  $("#detailsName").textContent = "· " + s.name;
+  $("#btName").textContent = "· " + s.name;
+  renderCards();
+  setUrl();
+  updateName();
+  bf.dispatchEvent(new Event("change"));   // the details panel follows the form
+  loadIdeas();
+}
+
+// ---------------------------------------------------------------- improvement ideas
+let IDEAS = [], RECS = [], APPLIED = [], picked = new Set();
+async function loadIdeas() {
+  if (LIMITED) return;
+  const name = current;
+  $("#ideasName").textContent = "· " + name;
+  try {
+    [IDEAS, RECS] = await Promise.all([api(`/api/ideas?strategy=${encodeURIComponent(name)}`),
+                                       api(`/api/recommendations?strategy=${encodeURIComponent(name)}`)]);
+  } catch (e) { $("#ideaList").replaceChildren(el("span", { class: "neg" }, e.message)); return; }
+  if (name !== current) return;
+  const mine = bots.filter(b => b.strategy === name);
+  const tsel = $("#ideaTarget"), prev = tsel.value;
+  tsel.replaceChildren(el("option", { value: "" }, "The New bot form above"),
+    ...mine.map(b => el("option", { value: b.id }, `${b.name} (${b.symbol} ${b.timeframe}, ${b.enabled ? "running" : "stopped"})`)));
+  tsel.value = editingId && mine.some(b => b.id === editingId) ? editingId
+             : mine.some(b => b.id === prev) ? prev : (mine.find(b => b.enabled)?.id || mine[0]?.id || "");
+  picked = new Set([...picked].filter(id => IDEAS.some(i => i.id === id)));
+  await loadApplied();
+  renderIdeas();
+}
+async function loadApplied() {
+  const id = $("#ideaTarget").value;
+  APPLIED = id ? await api(`/api/ideas/applied?bot_id=${id}`).catch(() => []) : [];
+}
+/** Applied = recorded as applied to this bot, or (params / rule ideas) its settings already match. */
+function isApplied(i, s) { return APPLIED.includes(i.id) || inPlace(i, s); }
+function targetSettings() {
+  const id = $("#ideaTarget").value;
+  return id ? bots.find(b => b.id === id) : (() => { try { return formData(bf); } catch { return null; } })();
+}
+function inPlace(idea, s) {
+  if (!s) return false;
+  const c = idea.change;
+  if (c.stops_atr || c.timeframe) return c.timeframe ? s.timeframe === c.timeframe : false;
+  const okP = !c.params || Object.entries(c.params).every(([k, v]) => (s.params || {})[k] === v);
+  const okB = !c.bot || Object.entries(c.bot).every(([k, v]) => s[k] === v);
+  return okP && okB;
+}
+function renderIdeas() {
+  const tid = $("#ideaTarget").value, s = targetSettings();
+  const recFor = iid => RECS.find(r => r.bot_id === tid && r.key?.endsWith(`:idea:${iid}`) && ["new", "applied"].includes(r.status));
+  $("#ideaList").replaceChildren(...IDEAS.map(i => {
+    const placed = isApplied(i, s), rec = tid ? recFor(i.id) : null;
+    const box = el("input", { type: "checkbox", "aria-label": i.title });
+    box.checked = picked.has(i.id);
+    const rm = el("button", { type: "button", class: "sm danger idea-rm", title: "Remove this idea: put back the settings it changed" }, "Remove");
+    rm.onclick = e => { e.preventDefault(); e.stopPropagation(); removeIdeas([i.id]); };
+    const card = el("label", { class: "idea" + (picked.has(i.id) ? " sel" : "") + (placed ? " applied" : "") }, box,
+      el("span", { class: "t" }, i.title),
+      el("span", { class: "w" }, i.why),
+      el("span", { class: "m" },
+        el("span", { class: "rec-src " + (REC_SOURCE[i.source] || ["", ""])[1] }, (REC_SOURCE[i.source] || [i.source])[0]),
+        i.generic ? el("span", { class: "chip" }, "any strategy") : "",
+        placed ? el("span", { class: "chip good" }, "✓ applied") : "",
+        placed ? rm : "",
+        !placed && rec?.status === "new" && rec.metrics?.after ? el("span", { class: "chip good", title: rec.evidence?.[0] || "" },
+          `Advisor: PF ${rec.metrics.before.profit_factor} → ${rec.metrics.after.profit_factor}`) : "",
+        ...i.refs.slice(0, 2).map(r => el("a", { href: r.url, target: r.url.startsWith("/") ? "_self" : "_blank", rel: "noopener",
+                                                 onclick: e => e.stopPropagation() }, "↗ " + r.title.split(":")[0].split("(")[0].trim()))));
+    box.onchange = () => { box.checked ? picked.add(i.id) : picked.delete(i.id); card.classList.toggle("sel", box.checked); syncIdeaButtons(); };
+    return card;
+  }));
+  syncIdeaButtons();
+  const found = RECS.filter(r => r.status === "new" && r.kind !== "idea" && (!tid ? !r.bot_id : r.bot_id === tid || !r.bot_id));
+  $("#ideaFound").replaceChildren(...(found.length ? [el("div", { class: "idea-sub" }, `Advisor findings (${found.length})`),
+    ...found.slice(0, 6).map(r => renderRec(r, async () => { bots = await api("/api/bots"); loadIdeas(); }, { compact: true }))] : []));
+}
+$("#ideaTarget").onchange = async () => { $("#ideaResult").replaceChildren(); await loadApplied(); renderIdeas(); };
+function syncIdeaButtons() {
+  const s = targetSettings(), sel = IDEAS.filter(i => picked.has(i.id));
+  const nApplied = sel.filter(i => isApplied(i, s)).length;
+  $("#ideaRemove").disabled = nApplied === 0;
+  $("#ideaRemove").textContent = nApplied ? `Remove selected (${nApplied})` : "Remove selected";
+  $("#ideaApply").disabled = sel.length > 0 && nApplied === sel.length;
+}
+/** Remove applied ideas: from a bot via the API (logged, undoable); from the New bot form locally. */
+async function removeIdeas(ids) {
+  const id = $("#ideaTarget").value, b = bots.find(x => x.id === id), s = targetSettings();
+  const list = IDEAS.filter(i => ids.includes(i.id) && isApplied(i, s));
+  if (!list.length) { $("#ideaMsg").textContent = "None of the selected ideas is applied."; return; }
+  if (!b) {   // New bot form: params back to defaults, optional rules off
+    const st = strategies.find(x => x.name === current), p = JSON.parse(bf.elements.params.value || "{}");
+    const skipped = [];
+    for (const i of list) {
+      for (const k of Object.keys(i.change.params || {})) {
+        if (k in (st.default_params || {})) p[k] = st.default_params[k]; else delete p[k];
+      }
+      for (const k of Object.keys(i.change.bot || {})) if (bf.elements[k]) bf.elements[k].value = "";
+      if (i.change.stops_atr || i.change.timeframe) skipped.push(i.title);
+    }
+    bf.elements.params.value = JSON.stringify(p);
+    bf.dispatchEvent(new Event("change"));
+    $("#ideaMsg").textContent = `Removed from the New bot form.` + (skipped.length ? ` Set SL/TP/timeframe back by hand for: ${skipped.join(", ")}.` : "");
+    list.forEach(i => picked.delete(i.id)); renderIdeas();
+    return;
+  }
+  if (!confirm(`Remove ${list.map(i => `"${i.title}"`).join(", ")} from "${b.name}"?\n\nOnly the settings these ideas changed go back to their earlier values. The removal is logged and can be undone.`)) return;
+  $("#ideaMsg").replaceChildren(el("span", { class: "spin" }), "Removing…");
+  try {
+    const r = await api("/api/ideas/remove", { method: "POST", body: JSON.stringify({ bot_id: b.id, ideas: list.map(i => i.id) }) });
+    $("#ideaMsg").replaceChildren(`Removed from "${b.name}" and logged. `, el("a", { href: "/advisor?strategy=" + encodeURIComponent(current) }, "View log →"));
+    $("#ideaResult").replaceChildren(el("div", { class: "rec rec-info" }, el("b", {}, "Restored settings"), changeList(r.changes),
+      ...(r.problems || []).map(x => el("div", { class: "rec-ev neg" }, "▸ " + x))));
+    list.forEach(i => picked.delete(i.id));
+    bots = await api("/api/bots");
+    if (editingId === b.id) editBot(bots.find(x => x.id === b.id));
+    renderCards(); loadIdeas();
+  } catch (e) { $("#ideaMsg").textContent = e.message; }
+}
+$("#ideaRemove").onclick = () => removeIdeas([...picked]);
+function ideaBody() {
+  const id = $("#ideaTarget").value;
+  return id ? { bot_id: id, ideas: [...picked] } : { settings: formData(bf), ideas: [...picked] };
+}
+$("#ideaTest").onclick = async () => {
+  if (!picked.size) { $("#ideaMsg").textContent = "Tick at least one idea."; return; }
+  $("#ideaMsg").replaceChildren(el("span", { class: "spin" }), "Backtesting…");
+  try {
+    const t = await api("/api/ideas/test", { method: "POST", body: JSON.stringify(ideaBody()) });
+    $("#ideaMsg").textContent = "";
+    const gain = (t.after.net_pips || 0) - (t.before.net_pips || 0);
+    $("#ideaResult").replaceChildren(el("div", { class: "rec rec-suggest" },
+      el("div", { class: "rec-head" }, el("b", {}, `Test: ${[...picked].length} idea(s) together`),
+        el("span", { class: "chip " + (gain > 0 ? "good" : "bad") }, `${gain > 0 ? "+" : ""}${gain.toFixed(0)} pips vs now`)),
+      metricTable(t), changeList(t.changes)));
+  } catch (e) { $("#ideaMsg").textContent = e.message; }
+};
+$("#ideaApply").onclick = async () => {
+  const already = IDEAS.filter(i => picked.has(i.id) && isApplied(i, targetSettings())).map(i => i.id);
+  already.forEach(id => picked.delete(id));
+  if (!picked.size) { $("#ideaMsg").textContent = already.length ? "Those ideas are already applied." : "Tick at least one idea."; renderIdeas(); return; }
+  const id = $("#ideaTarget").value, b = bots.find(x => x.id === id);
+  if (b && !confirm(`Apply ${picked.size} idea(s) to "${b.name}"? Its settings change now${b.enabled ? " (it is running)" : ""}; you can undo it in the Recommendations log.`)) return;
+  $("#ideaMsg").replaceChildren(el("span", { class: "spin" }), "Applying…");
+  try {
+    const r = await api("/api/ideas/apply", { method: "POST", body: JSON.stringify(ideaBody()) });
+    if (b) {
+      $("#ideaMsg").replaceChildren(`Applied to "${b.name}" and logged. `, el("a", { href: "/advisor?strategy=" + encodeURIComponent(current) }, "View log →"));
+      bots = await api("/api/bots");
+      if (editingId === b.id) editBot(bots.find(x => x.id === b.id));
+    } else {
+      const s = r.settings;
+      for (const [k, v] of Object.entries(s)) if (bf.elements[k]) bf.elements[k].value = k === "params" ? JSON.stringify(v) : (v ?? "");
+      bf.dispatchEvent(new Event("change"));
+      $("#ideaMsg").textContent = "Applied to the New bot form. Review it and press Create bot to save.";
+    }
+    $("#ideaResult").replaceChildren(el("div", { class: "rec rec-st-applied" }, el("b", {}, "Applied changes"), changeList(r.test.changes), metricTable(r.test)));
+    picked.clear(); renderCards(); loadIdeas();
+  } catch (e) { $("#ideaMsg").textContent = e.message; }
+};
+$("#ideaRun").onclick = async () => {
+  try { await api("/api/advisor/run", { method: "POST" });
+        $("#ideaMsg").replaceChildren("Study started; results appear here and in the ", el("a", { href: "/advisor" }, "log"), " in a minute or two."); }
+  catch (e) { $("#ideaMsg").textContent = e.message; }
+};
+bf.elements.strategy.addEventListener("change", () => selectStrategy(bf.elements.strategy.value));
+btf.elements.strategy.addEventListener("change", () => {
+  const s = strategies.find(x => x.name === btf.elements.strategy.value);
+  btf.elements.params.value = JSON.stringify(s?.default_params || {});
+});
+
+function editBot(b) {
+  editingId = b.id;
+  $("#formMsg").className = "muted"; $("#formMsg").textContent = "";
+  selectStrategy(b.strategy, { keepParams: true });
+  for (const [k, v] of Object.entries(b)) if (bf.elements[k]) bf.elements[k].value = k === "params" ? JSON.stringify(v) : (v ?? "");
+  nameAuto = b.name === autoName(b.symbol, b.timeframe, b.strategy);   // keep a name you chose yourself
+  updateName();
+  $("#formTitle").textContent = "Edit bot: " + b.name;
+  $("#saveBtn").textContent = "Save changes";
+  $("#editBanner").hidden = false;
+  $("#editBanner").replaceChildren(`Editing "${b.name}" (${b.symbol} ${b.timeframe}, magic ${b.magic}, ${b.enabled ? "running" : "stopped"}). `,
+    "Saving restarts its signal check on the next candle; open trades are kept.");
+  $("#cancelEdit").hidden = false;
+  setUrl();
+  bf.dispatchEvent(new Event("change"));
+}
+$("#cancelEdit").onclick = () => {
+  editingId = null;
+  $("#formTitle").textContent = "New bot"; $("#saveBtn").textContent = "Create bot";
+  $("#cancelEdit").hidden = true; $("#editBanner").hidden = true; setUrl();
+  nameAuto = true; updateName();
+};
+
+bf.onsubmit = async ev => {
+  ev.preventDefault();
+  try {
+    const d = formData(bf);
+    const wasEdit = !!editingId;
+    $("#saveBtn").disabled = true;
+    const b = await api(editingId ? `/api/bots/${editingId}` : "/api/bots", { method: editingId ? "PUT" : "POST", body: JSON.stringify(d) });
+    const summary = `${b.symbol} · ${b.timeframe} · ${b.strategy} · ${b.risk_percent ? b.risk_percent + "% risk" : b.lots + " lot"} · SL ${b.sl_pips} / TP ${b.tp_pips ?? "–"} pips`;
+    const detail = wasEdit
+      ? (b.enabled ? "The bot is running: the new settings apply from the next candle. Open trades are kept."
+                   : "The bot is stopped. Press Start on the Dashboard when you want it to trade.")
+      : "New bots start STOPPED. Press Start on the Dashboard to begin trading.";
+    window.notify?.({ type: "success", title: wasEdit ? `Bot updated: ${b.name}` : `Bot created: ${b.name}`,
+                      message: summary + "\n" + detail, actions: [{ label: "Go to Dashboard →", href: "/" }] });
+    $("#formMsg").className = "form-msg ok";
+    $("#formMsg").replaceChildren(el("b", {}, wasEdit ? `✓ Updated "${b.name}". ` : `✓ Created "${b.name}". `), detail + " ",
+      el("a", { href: "/" }, "Go to Dashboard →"));
+    bots = await api("/api/bots");
+    $("#cancelEdit").click();
+    renderCards();
+  } catch (e) {
+    window.notify?.({ type: "error", title: "Bot not saved", message: e.message });
+    $("#formMsg").className = "form-msg bad";
+    $("#formMsg").textContent = "✕ Not saved: " + e.message;
+  } finally { $("#saveBtn").disabled = false; }
+};
+
+$("#btSync").onclick = () => {
+  for (const k of ["symbol", "timeframe", "params", "sl_pips", "tp_pips", "trail_pips", "trail_activation_pips", "close_on_opposite",
+                   "trade_hours", "max_hold_bars", "breakeven_r"])
+    if (btf.elements[k] && bf.elements[k]) btf.elements[k].value = bf.elements[k].value;
+  btf.elements.strategy.value = bf.elements.strategy.value;
+  $("#btMsg").textContent = "Copied the bot settings. Press Run backtest.";
+};
+
+btf.onsubmit = async ev => {
+  ev.preventDefault();
+  $("#btMsg").textContent = "Running…";
+  try {
+    const r = await api("/api/backtest", { method: "POST", body: JSON.stringify(formData(btf)) });
+    $("#btMsg").textContent = `${r.symbol} · ${r.bars} bars · ${r.period.join(" → ")} · spread ${r.spread_pips} pips (pip = ${r.pip})`;
+    $("#btStats").replaceChildren(...Object.entries(r.stats).map(([k, v]) =>
+      el("div", { class: "stat" }, el("span", { class: "muted" }, k.replaceAll("_", " ")), el("b", { class: /net|expect/.test(k) ? signCls(v) : "" }, v ?? "–"))));
+    drawCurve(r.equity_curve.map(p => p.equity));
+    table($("#btTrades"), ["Entry", "Exit", "Side", "Entry px", "Exit px", "Reason", "Pips", "Profit"],
+      r.trades.slice().reverse().map(t => el("tr", {}, el("td", {}, t.entry_time), el("td", {}, t.exit_time), el("td", {}, t.side),
+        el("td", {}, t.entry), el("td", {}, t.exit), el("td", {}, t.reason),
+        el("td", { class: signCls(t.pips) }, t.pips), el("td", { class: signCls(t.profit) }, money(t.profit)))));
+  } catch (e) { $("#btMsg").textContent = e.message; }
+};
+
+function drawCurve(ys) {
+  const svg = $("#btChart"), W = 800, H = 180, P = 8;
+  if (!ys.length) { svg.replaceChildren(); return; }
+  ys = [0, ...ys];
+  const min = Math.min(...ys), max = Math.max(...ys), span = max - min || 1;
+  const x = i => P + i * (W - 2 * P) / (ys.length - 1), y = v => H - P - (v - min) * (H - 2 * P) / span;
+  const ns = "http://www.w3.org/2000/svg";
+  const zero = document.createElementNS(ns, "line");
+  Object.entries({ x1: P, x2: W - P, y1: y(0), y2: y(0), stroke: "#d0d7de" }).forEach(([k, v]) => zero.setAttribute(k, v));
+  const path = document.createElementNS(ns, "polyline");
+  path.setAttribute("points", ys.map((v, i) => `${x(i)},${y(v)}`).join(" "));
+  path.setAttribute("fill", "none");
+  path.setAttribute("stroke", ys.at(-1) >= 0 ? "#1a7f37" : "#d1242f");
+  path.setAttribute("stroke-width", "2");
+  svg.replaceChildren(zero, path);
+}
+
+async function init() {
+  refreshHeader().catch(() => {});
+  try {
+    await loadStrategies();
+    bots = await api("/api/bots").catch(() => []);
+  } catch (e) { $("#stList").replaceChildren(el("span", { class: "neg" }, "Could not load strategies: " + e.message)); return; }
+  document.querySelectorAll(".strategySelect").forEach(sel =>
+    sel.replaceChildren(...strategies.map(s => el("option", { value: s.name, title: s.description }, s.name))));
+  const edit = params.get("edit") && bots.find(b => b.id === params.get("edit"));
+  if (edit) editBot(edit);
+  else selectStrategy(params.get("s") || strategies[0]?.name);
+  window.StrategyGuide?.refresh();
+}
+window.onApiKeyChange = () => init();
+setInterval(() => refreshHeader().catch(() => {}), 5000);
+</script>
+<script>
+// members only get Pick a strategy, New bot and Backtest: the details panel script is admin-only
+if (!LIMITED) document.write('<script src="/static/strategy_guide.js?v=13"><\/script>');
+</script>
+<script src="/static/tradeplan.js?v=17"></script>
+<script>init();</script>
+<script src="/static/datatable.js?v=14"></script>
+<script src="/static/symbols.js?v=14"></script>
+<script src="/static/assistant.js?v=2"></script>
+</body>
+</html>

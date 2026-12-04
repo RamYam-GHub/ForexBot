@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trading accounts · Forex Bot</title>
+<link rel="stylesheet" href="/static/theme.css?v=21">
+<style>
+  .acc-list { display:grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap:12px; }
+  .acc { border:1px solid var(--line); border-radius:10px; padding:14px; background:#fff; display:flex; flex-direction:column; gap:6px; }
+  .acc.active { border-color: var(--green); box-shadow: 0 0 0 2px #1a7f3722; }
+  .acc h3 { margin:0; font-size:15px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .acc .actions-row { margin-top:auto; padding-top:8px; justify-content:flex-start; }
+  .svc { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+</style>
+</head>
+<body>
+<header>
+  <h1><span class="logo">₣</span>Forex Bot <span class="crumb">/ Trading accounts</span></h1>
+  <span style="flex:1"></span>
+</header>
+<script src="/static/shell.js?v=19"></script>
+<main>
+  <section id="sec-active">
+    <h2>Active account</h2>
+    <p class="muted" style="margin-top:0">Your bots trade on <b>one</b> account at a time. Every member has a <b>Paper</b> account
+      (simulated money, real market prices) for testing. Add your MT5 live or demo accounts below and switch whenever you want.</p>
+    <div id="svcBox" class="msg-box info">Loading…</div>
+  </section>
+
+  <section id="sec-list">
+    <h2>My accounts</h2>
+    <div id="accList" class="acc-list"></div>
+  </section>
+
+  <section id="sec-add">
+    <h2 id="formTitle">Add an MT5 account</h2>
+    <form id="accForm" class="form-grid" autocomplete="off">
+      <label><span class="req">Account name</span> <input name="label" required maxlength="40" placeholder="e.g. Vantage live"></label>
+      <label><span class="req">MT5 login (number)</span> <input name="mt5_login" required inputmode="numeric" pattern="\d{1,12}" maxlength="12"></label>
+      <label><span class="req">Server</span> <input name="mt5_server" required maxlength="64" placeholder="e.g. VantageMarkets-Live"
+        pattern="[A-Za-z0-9._\- ]{2,64}"><span class="hint">Exactly as shown in MT5 (File → Login to Trade Account).</span></label>
+      <label><span id="pwLabel" class="req">MT5 password</span>
+        <span class="pw-wrap"><input name="mt5_password" type="password" maxlength="128" autocomplete="new-password"><button type="button" id="pwToggle">Show</button></span>
+        <span class="hint" id="pwHint">Stored encrypted on the server. Use the trading (master) password.</span></label>
+      <div style="grid-column:1/-1" class="row">
+        <button class="primary" type="submit" id="saveAcc">Add account</button>
+        <button type="button" id="cancelAcc" hidden>Cancel edit</button>
+        <span id="accMsg"></span>
+      </div>
+    </form>
+    <p class="hint">A new account is added <b>inactive</b>. Press <b>Make active</b> to trade on it: the app starts a separate MT5 terminal
+      for it on the server and logs in (first start takes up to a minute).</p>
+  </section>
+</main>
+
+<dialog id="switchDlg" class="fb-dlg" style="width:min(560px,96vw)">
+  <form method="dialog">
+    <div class="dlg-head"><h2>Switch active account?</h2></div>
+    <div class="dlg-body">
+      <p id="switchText"></p>
+      <ul>
+        <li><b>All your running bots are stopped</b> before the switch. Start the ones you want again on the new account.</li>
+        <li>Open positions on the current account <b>stay open</b> at the broker with their stop loss and take profit,
+            but the app no longer trails or manages them.</li>
+      </ul>
+    </div>
+    <div class="dlg-foot"><button value="cancel" autofocus>Cancel</button><button value="ok" class="primary">Switch account</button></div>
+  </form>
+</dialog>
+
+<script src="/static/common.js?v=15"></script>
+<script>
+let accounts = [], editing = null, pending = null;
+const SVC = { running: ["green", "Running"], starting: ["blue", "Starting…"], error: ["red", "Error"], crashed: ["red", "Crashed"],
+              failed: ["red", "Failed"], stopped: ["grey", "Stopped"] };
+const pill = ([c, t]) => el("span", { class: "pill " + c }, t);
+
+async function load() {
+  try {
+    const [accs, svc] = await Promise.all([api("/me/accounts"), api("/me/service")]);
+    accounts = accs;
+    renderService(svc);
+    renderList();
+  } catch (e) { $("#svcBox").className = "msg-box bad"; $("#svcBox").textContent = e.message; }
+}
+
+function renderService(s) {
+  const box = $("#svcBox");
+  if (!s.account) { box.className = "msg-box warn"; box.textContent = FB_ME.status === "active"
+      ? "No active account yet." : "Your accounts become available once an administrator approves your registration."; return; }
+  const sv = s.service;
+  const st = sv ? (SVC[sv.status] || ["grey", sv.status]) : ["grey", "Not running"];
+  box.className = "msg-box " + (sv?.status === "running" && !sv.error ? "ok" : sv && ["error", "crashed", "failed"].includes(sv.status) ? "bad" : "info");
+  const acct = sv?.health?.account;
+  box.replaceChildren(el("div", { class: "svc" },
+      el("b", {}, s.account.label), pill(s.account.kind === "paper" ? ["blue", "Paper"] : ["amber", "MT5"]),
+      "Trading service: ", pill(st),
+      acct ? el("span", {}, `Balance ${money(acct.balance)} ${acct.currency} · Equity ${money(acct.equity)}`) : "",
+      sv?.health?.running_bots != null ? el("span", { class: "muted" }, `${sv.health.running_bots} bot(s) running`) : ""),
+    sv?.error ? el("div", { style: "margin-top:6px" }, "⚠ " + sv.error) : "",
+    s.account.kind === "paper" && !s.feed_ok ? el("div", { style: "margin-top:6px" },
+      "⚠ The live price feed (admin's MT5 account) is not running, so paper trading has no prices right now.") : "",
+    FB_ME.status === "active" ? el("div", { class: "row", style: "margin-top:8px" },
+      el("button", { class: "sm", onclick: restart }, "Restart trading service"),
+      el("a", { href: "/" }, "Go to Dashboard →")) : "");
+}
+
+function renderList() {
+  $("#accList").replaceChildren(...accounts.map(a => el("div", { class: "acc" + (a.is_active ? " active" : "") },
+    el("h3", {}, a.label, pill(a.kind === "paper" ? ["blue", "Paper"] : ["amber", "MT5"]), a.is_active ? pill(["green", "Active"]) : ""),
+    a.kind === "mt5" ? el("div", { class: "muted" }, `Login ${a.mt5_login} · ${a.mt5_server}`)
+                     : el("div", { class: "muted" }, "Simulated balance, real prices from the admin's MT5 feed"),
+    a.uses_installed_terminal ? el("div", { class: "hint" }, "Uses the server's installed MT5 terminal") : "",
+    el("div", { class: "hint" }, "Added " + new Date(a.created_at).toLocaleDateString()),
+    el("div", { class: "actions-row" },
+      a.is_active ? "" : el("button", { class: "sm primary", onclick: () => askSwitch(a) }, "Make active"),
+      a.kind === "mt5" ? el("button", { class: "sm", onclick: () => startEdit(a) }, "Edit") : "",
+      a.kind === "mt5" && !a.is_active ? el("button", { class: "sm danger", onclick: () => del(a) }, "Delete") : ""))));
+}
+
+function askSwitch(a) {
+  const cur = accounts.find(x => x.is_active);
+  $("#switchText").textContent = `Make "${a.label}" (${a.kind === "paper" ? "paper" : "MT5 " + a.mt5_login}) your active account`
+    + (cur ? ` instead of "${cur.label}"?` : "?");
+  pending = a;
+  $("#switchDlg").showModal();
+}
+$("#switchDlg").addEventListener("close", async () => {
+  if ($("#switchDlg").returnValue !== "ok" || !pending) return;
+  const a = pending; pending = null;
+  try {
+    const r = await api(`/me/accounts/${a.id}/activate`, { method: "POST", body: JSON.stringify({ confirm: true }) });
+    window.notify?.({ title: "Active account switched", message: r.message, timeout: 10000 });
+  } catch (e) { window.notify?.({ type: "error", title: "Switch failed", message: e.message }); }
+  load();
+});
+
+async function restart() {
+  try { await api("/me/service/restart", { method: "POST" });
+        window.notify?.({ type: "info", title: "Restarting", message: "Your trading service is restarting. Running bots continue after it is back." }); }
+  catch (e) { window.notify?.({ type: "error", title: "Restart failed", message: e.message }); }
+  setTimeout(load, 1500);
+}
+
+async function del(a) {
+  if (!confirm(`Delete the account "${a.label}" (MT5 ${a.mt5_login})?\n\nIts saved password and its terminal copy on the server are removed. `
+               + "Your MT5 account itself is not affected.")) return;
+  try { await api(`/me/accounts/${a.id}`, { method: "DELETE" }); window.notify?.({ title: "Account deleted", message: a.label }); }
+  catch (e) { window.notify?.({ type: "error", title: "Not deleted", message: e.message }); }
+  load();
+}
+
+const f = $("#accForm");
+function startEdit(a) {
+  editing = a;
+  f.elements.label.value = a.label; f.elements.mt5_login.value = a.mt5_login; f.elements.mt5_server.value = a.mt5_server;
+  f.elements.mt5_password.value = "";
+  $("#formTitle").textContent = `Edit "${a.label}"`; $("#saveAcc").textContent = "Save changes"; $("#cancelAcc").hidden = false;
+  $("#pwLabel").className = ""; $("#pwHint").textContent = "Leave empty to keep the saved password."
+    + (a.is_active ? " Changing login, server or password restarts the trading service." : "");
+  f.scrollIntoView({ behavior: "smooth" });
+}
+function endEdit() {
+  editing = null; f.reset();
+  $("#formTitle").textContent = "Add an MT5 account"; $("#saveAcc").textContent = "Add account"; $("#cancelAcc").hidden = true;
+  $("#pwLabel").className = "req"; $("#pwHint").textContent = "Stored encrypted on the server. Use the trading (master) password.";
+}
+$("#cancelAcc").onclick = endEdit;
+$("#pwToggle").onclick = () => { const i = f.elements.mt5_password; i.type = i.type === "password" ? "text" : "password";
+  $("#pwToggle").textContent = i.type === "password" ? "Show" : "Hide"; };
+f.onsubmit = async e => {
+  e.preventDefault();
+  const d = Object.fromEntries(new FormData(f));
+  if (!editing && !d.mt5_password) { $("#accMsg").className = "form-msg bad"; $("#accMsg").textContent = "Enter the MT5 password"; return; }
+  if (!d.mt5_password) delete d.mt5_password;
+  try {
+    await api(editing ? `/me/accounts/${editing.id}` : "/me/accounts", { method: editing ? "PUT" : "POST", body: JSON.stringify(d) });
+    window.notify?.({ title: editing ? "Account updated" : "Account added",
+      message: editing ? d.label : `${d.label} was added (inactive). Press "Make active" to trade on it.` });
+    $("#accMsg").textContent = ""; endEdit(); load();
+  } catch (err) { $("#accMsg").className = "form-msg bad"; $("#accMsg").textContent = err.message; }
+};
+load();
+setInterval(load, 5000);
+</script>
+</body>
+</html>

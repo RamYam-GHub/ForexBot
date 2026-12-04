@@ -1,0 +1,52 @@
+/* Recommendations & improvement ideas: deliberately different from normal sections (purple "insight" accent). */
+:root { --idea: #8250df; --idea-subtle: #fbefff; --idea-border: #d8b9ff; }
+section.ideas { border-color: var(--idea-border); box-shadow: 0 0 0 3px var(--idea-subtle); }
+section.ideas > h2 { background: linear-gradient(90deg, var(--idea-subtle), #fff 70%); border-bottom-color: var(--idea-border); color: #6639ba; }
+.idea-bar { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 10px; }
+.idea-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 8px; }
+.idea { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; padding: 8px 12px; border: 1px solid var(--line);
+        border-left: 4px solid var(--idea-border); border-radius: var(--radius); background: #fff; cursor: pointer; }
+.idea:hover { background: var(--idea-subtle); }
+.idea.sel { border-color: var(--idea); border-left-color: var(--idea); background: var(--idea-subtle); }
+.idea.applied { border-left-color: #2da44e; background: #f6fff8; }
+.idea.applied.sel { border-color: #cf222e; border-left-color: #cf222e; background: #fff5f5; }
+.idea-rm { min-height: 20px; padding: 0 8px; font-size: 11px; }
+.idea input { margin-top: 3px; min-height: 0; }
+.idea .t { font-weight: 600; font-size: 13px; }
+.idea .w { grid-column: 2; font-size: 12px; color: var(--muted); line-height: 1.45; }
+.idea .m { grid-column: 2; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 11.5px; }
+.idea .m a { font-size: 11.5px; }
+.chip { display: inline-block; padding: 0 7px; border-radius: 2em; font-size: 11px; line-height: 18px; border: 1px solid var(--line); color: var(--muted); }
+.chip.good { color: #1a7f37; background: #dafbe1; border-color: #4ac26b; }
+.chip.bad { color: #d1242f; background: #ffebe9; border-color: #ff8182; }
+.idea-result { margin-top: 10px; }
+.idea-sub { font-size: 12px; font-weight: 600; color: #6639ba; margin: 12px 0 6px; text-transform: uppercase; letter-spacing: .03em; }
+
+.rec-src { font-size: 11px; font-weight: 600; padding: 0 7px; border-radius: 2em; line-height: 18px; border: 1px solid; white-space: nowrap; }
+.src-research { color: #6639ba; background: var(--idea-subtle); border-color: var(--idea-border); }
+.src-backtest { color: #0969da; background: #ddf4ff; border-color: #54aeff; }
+.src-review { color: #9a6700; background: #fff8c5; border-color: #d4a72c; }
+.src-missed { color: #bc4c00; background: #fff1e5; border-color: #fb8f44; }
+.src-new { color: #1a7f37; background: #dafbe1; border-color: #4ac26b; }
+.src-manual { color: #57606a; background: #f6f8fa; border-color: #d0d7de; }
+
+.rec { border: 1px solid var(--line); border-left: 4px solid var(--line); border-radius: var(--radius); padding: 8px 12px; background: #fff; }
+.rec + .rec { margin-top: 8px; }
+.rec-warn { border-left-color: #cf222e; } .rec-suggest { border-left-color: var(--idea); } .rec-info { border-left-color: #8c959f; }
+.rec-st-applied { background: #f6fff8; } .rec-st-dismissed, .rec-st-expired, .rec-st-reverted { opacity: .7; }
+.rec-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.rec-title { font-size: 13.5px; }
+.rec-status { font-size: 11px; padding: 0 7px; border-radius: 2em; line-height: 18px; background: #eaeef2; color: #57606a; }
+.rec-status.st-new { background: var(--idea); color: #fff; } .rec-status.st-applied { background: #1f883d; color: #fff; }
+.rec-when { margin-left: auto; font-size: 12px; }
+.rec-detail { margin: 6px 0 4px; font-size: 13px; }
+.rec-ev { font-size: 12px; color: var(--muted); font-family: var(--mono); }
+.rec-metrics { width: auto; margin: 6px 0; } .rec-metrics th, .rec-metrics td { padding: 2px 12px 2px 0; border: none; font-size: 12px; }
+.rec-changes { margin: 4px 0; padding-left: 18px; font-size: 12px; }
+.rec-refs { font-size: 12px; margin-top: 4px; color: var(--muted); }
+.rec-actions { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
+.rec-hist summary { font-size: 12px; color: var(--muted); cursor: pointer; margin-top: 4px; }
+.rec-hist ul { margin: 4px 0; padding-left: 18px; font-size: 12px; }
+.spin { display:inline-block; width:12px; height:12px; border:2px solid var(--idea-border); border-top-color:var(--idea);
+        border-radius:50%; animation:spin 1s linear infinite; vertical-align:-1px; margin-right:6px; }
+@keyframes spin { to { transform:rotate(360deg); } }
