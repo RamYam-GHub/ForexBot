@@ -987,7 +987,7 @@ def admin_audit(limit: int = 200, ctx: Ctx = Depends(admin)):
 
 # =====================================================================================  pages
 PUBLIC_PAGES = {"/login": "login.html", "/register": "register.html"}
-MEMBER_PAGES = {"/": "index.html", "/strategies": "strategies.html", "/history": "history.html",
+MEMBER_PAGES = {"/": "index.html", "/chart": "chart.html", "/strategies": "strategies.html", "/history": "history.html",
                 "/profile": "profile.html", "/accounts": "accounts.html"}
 ADMIN_PAGES = {"/admin": "admin.html", "/advisor": "advisor.html", "/settings": "settings.html"}
 

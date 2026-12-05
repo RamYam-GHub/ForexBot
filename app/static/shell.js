@@ -44,6 +44,7 @@
   const PAGES = [
     { href: "/", label: "Dashboard", icon: "home", sections: [
       ["sec-bots", "Bots", "bots"], ["sec-positions", "Open positions", "pulse"], ["sec-log", "Engine log", "log"]] },
+    { href: "/chart", label: "Chart", icon: "graph", sections: [] },
     { href: "/strategies", label: "Strategies", icon: "strategy", sections: [
       ["sec-pick", "Pick a strategy", "strategy"], ["sec-new", "New bot", "plus"], ["sec-ideas", "Improvement ideas", "bulb"],
       ["sec-details", "Details & trade plan", "book"],

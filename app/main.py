@@ -154,6 +154,11 @@ def feed_forming(symbol: str, timeframe: str):
     return {**b, "time": pd.Timestamp(b["time"]).isoformat()}
 
 
+@app.get("/api/internal/book/{symbol}", dependencies=[feed])
+def feed_book(symbol: str):
+    return {"book": broker.market_book(symbol)}
+
+
 @app.get("/api/internal/health", dependencies=[api])
 def health():
     out = {"pid": os.getpid(), "broker": broker.name, "connect_error": _connect_error["message"],
@@ -178,6 +183,11 @@ def shutdown_worker():
 @app.get("/")
 def index():
     return FileResponse(STATIC / "index.html")
+
+
+@app.get("/chart")
+def chart_page():
+    return FileResponse(STATIC / "chart.html")
 
 
 @app.get("/strategies")
@@ -581,6 +591,48 @@ def telegram_test():
 
 
 # ---------- strategy details / quote ----------
+@app.get("/api/market/{symbol}/chart", dependencies=[api])
+def market_chart(symbol: str, timeframe: str = "M15", bars: int = 500):
+    """Market chart page: candles (with tick volume, the forming bar last), live price, today's range
+    and the broker's order book (None when the broker doesn't publish one)."""
+    if timeframe not in TIMEFRAME_SECONDS:
+        raise HTTPException(400, f"Unknown timeframe {timeframe}")
+    n = max(50, min(int(bars), 5000))
+    try:
+        info = broker.symbol_info(symbol)
+        tick = broker.get_tick(symbol)
+        df = broker.get_bars(symbol, timeframe, n)
+    except Exception as e:
+        raise HTTPException(400, f"Symbol {symbol}: {e}")
+    out = _frame_json(df)
+    try:
+        fb = broker.get_forming_bar(symbol, timeframe)
+    except Exception:
+        fb = None
+    if fb:
+        ft = int(pd.Timestamp(fb["time"]).timestamp())
+        if not out["t"] or ft > out["t"][-1]:
+            for k, v in (("t", ft), ("o", fb["open"]), ("h", fb["high"]), ("l", fb["low"]), ("c", fb["close"]),
+                         ("v", int(fb.get("volume") or 0))):
+                out[k].append(v)
+    day = None
+    try:
+        d1 = broker.get_bars(symbol, "D1", 2)
+        fd = broker.get_forming_bar(symbol, "D1")
+        if fd:
+            day = {"open": fd["open"], "high": fd["high"], "low": fd["low"],
+                   "prev_close": float(d1["close"].iloc[-1]) if len(d1) else None}
+    except Exception:
+        day = None
+    try:
+        book = broker.market_book(symbol)
+    except Exception:
+        book = None
+    return {"symbol": symbol, "timeframe": timeframe, "digits": info.digits, "pip": info.pip,
+            "bid": tick.bid, "ask": tick.ask, "time": tick.time.isoformat(),
+            "bars": out, "day": day, "book": book, "broker": settings.broker}
+
+
 @app.get("/api/quote/{symbol}", dependencies=[api])
 def quote(symbol: str):
     """Live price + contract details used by the dashboard's trade-plan examples."""

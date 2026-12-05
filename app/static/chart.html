@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chart · Forex Bot</title>
+<link rel="stylesheet" href="/static/theme.css?v=24">
+<style>
+  .mk-top { display:flex; flex-wrap:wrap; gap:14px 24px; align-items:flex-end; margin-bottom:12px; }
+  .mk-sym { display:flex; gap:6px; align-items:flex-end; }
+  .mk-sym label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--muted); }
+  .mk-sym input { width:150px; font-weight:600; }
+  .mk-price { display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; }
+  .mk-bid { font: 700 28px/1 var(--mono); letter-spacing:-.5px; }
+  .mk-chg { font: 600 15px var(--mono); }
+  .mk-chg.up { color:var(--green); } .mk-chg.down { color:var(--red-emphasis); }
+  .mk-stats { display:flex; gap:18px; flex-wrap:wrap; font-size:12.5px; color:var(--muted); }
+  .mk-stats b { color:var(--text); font: 600 13px var(--mono); margin-left:4px; }
+  .mk-bar { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-bottom:8px; }
+  .seg { display:inline-flex; border:1px solid var(--btn-border); border-radius:var(--radius); overflow:hidden; }
+  .seg button { border:0; border-radius:0; min-height:28px; padding:0 11px; background:var(--btn); font-weight:600; font-size:12.5px; }
+  .seg button + button { border-left:1px solid var(--btn-border); }
+  .seg button.on { background:var(--accent); color:#fff; }
+  .chips { display:flex; gap:6px; flex-wrap:wrap; }
+  .chip, .mk-bar > label { flex-direction:row !important; }
+  .mk-bar > label { display:inline-flex; align-items:center; gap:6px; }
+  .chip { display:inline-flex; gap:6px; align-items:center; min-height:28px; padding:0 10px; border:1px solid var(--btn-border);
+          border-radius:14px; background:var(--btn); font-size:12.5px; font-weight:600; cursor:pointer; user-select:none; }
+  .chip input { margin:0; width:14px; height:14px; }
+  .chip i { width:10px; height:10px; border-radius:2px; display:inline-block; }
+  .chip:has(input:not(:checked)) { opacity:.55; }
+  .mk-wrap { position:relative; border:1px solid var(--line); border-radius:var(--radius); overflow:hidden; background:#fff; }
+  #mk { display:block; width:100%; height:560px; cursor:crosshair; touch-action:none; }
+  #nav { display:block; width:100%; height:64px; cursor:pointer; border-top:1px solid var(--line); touch-action:none; }
+  .mk-range { display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; font-size:12px; color:var(--muted); margin-top:6px; }
+  .mk-msg { position:absolute; inset:0; display:grid; place-items:center; background:rgba(255,255,255,.85); font-weight:600;
+            color:var(--muted); text-align:center; padding:20px; }
+  .mk-msg.err { color:var(--red-emphasis); }
+  .legend { display:flex; gap:16px; flex-wrap:wrap; font-size:12px; color:var(--muted); margin-top:8px; }
+  .legend span { display:inline-flex; align-items:center; gap:5px; }
+  .ev-buy { color:var(--green); font-weight:600; } .ev-sell { color:var(--red-emphasis); font-weight:600; }
+  .book-sum { display:grid; grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); gap:10px; }
+  .book-sum div { border:1px solid var(--line); border-radius:var(--radius); padding:8px 10px; font-size:12px; color:var(--muted); }
+  .book-sum b { display:block; font: 600 15px var(--mono); color:var(--text); margin-top:2px; }
+  .help dt { font-weight:600; margin-top:10px; } .help dd { margin:2px 0 0; color:var(--muted); font-size:13px; line-height:1.55; }
+</style>
+<link rel="stylesheet" href="/static/datatable.css?v=14">
+</head>
+<body>
+<header>
+  <h1><span class="logo">₣</span>Forex Bot <span class="crumb">/ Chart</span></h1>
+  <span style="flex:1"></span>
+</header>
+<script src="/static/shell.js?v=21"></script>
+<main>
+  <section id="sec-chart">
+    <h2>Market chart <span class="muted" id="mkTitle"></span></h2>
+    <div class="mk-top">
+      <form class="mk-sym" id="symForm">
+        <label>Symbol <input name="symbol" id="symbol" required maxlength="32"></label>
+        <button class="primary" type="submit">Show</button>
+      </form>
+      <div>
+        <div class="mk-price"><span class="mk-bid" id="pxBid">–</span><span class="mk-chg" id="pxChg"></span></div>
+        <div class="mk-stats" style="margin-top:6px">
+          <span>Ask<b id="pxAsk">–</b></span><span>Spread<b id="pxSpread">–</b></span>
+          <span>Day open<b id="pxOpen">–</b></span><span>Day high<b id="pxHigh">–</b></span><span>Day low<b id="pxLow">–</b></span>
+          <span>Visible range<b id="pxRange">–</b></span><span id="pxTime"></span>
+        </div>
+      </div>
+    </div>
+    <div class="mk-bar">
+      <div class="seg" id="tfs" role="group" aria-label="Candle timeframe"></div>
+      <label style="font-size:12.5px;color:var(--muted)">History
+        <select id="nbars" title="How many candles to load (the time range slider moves within these)">
+          <option value="300">300 candles</option><option value="1000" selected>1,000 candles</option>
+          <option value="2000">2,000 candles</option><option value="5000">5,000 candles</option></select></label>
+      <div class="chips" id="layers"></div>
+    </div>
+    <div class="mk-wrap">
+      <canvas id="mk" aria-label="Candle chart with volume profile and order book"></canvas>
+      <canvas id="nav" aria-label="Time range slider: drag the window or its edges"></canvas>
+      <div class="mk-msg" id="mkMsg">Loading…</div>
+    </div>
+    <div class="mk-range"><span id="rangeTxt"></span>
+      <span>Wheel = zoom · drag = pan · double-click = back to latest · drag the window or its edges in the slider below the chart</span></div>
+    <div class="legend">
+      <span><svg width="12" height="12"><path d="M6 1 11 6 6 11 1 6Z" fill="#bf8700"/></svg>Absorption</span>
+      <span><svg width="12" height="12"><path d="M1 2h10L6 11Z" fill="#8250df"/></svg>Exhaustion</span>
+      <span><svg width="22" height="12"><path d="M1 6h20" stroke="#0969da" stroke-width="2" stroke-dasharray="4 3"/></svg>Liquidity pool (resting stops)</span>
+      <span><svg width="12" height="12"><path d="M2 2l8 8M10 2l-8 8" stroke="#57606a" stroke-width="2"/></svg>Liquidity sweep</span>
+      <span><svg width="22" height="12"><rect x="1" y="3" width="20" height="6" fill="#1a7f3755"/></svg>Bid wall</span>
+      <span><svg width="22" height="12"><rect x="1" y="3" width="20" height="6" fill="#cf222e55"/></svg>Ask wall</span>
+      <span><svg width="22" height="12"><rect x="1" y="2" width="20" height="8" fill="#0969da22"/></svg>Value area · POC</span>
+    </div>
+  </section>
+
+  <section id="sec-events">
+    <h2>Detected in the visible range <span class="muted" id="evCount"></span></h2>
+    <div class="scroll" style="max-height:360px"><table id="events" data-dt="mk-events" data-page-size="25"></table></div>
+  </section>
+
+  <section id="sec-book">
+    <h2>Order book &amp; liquidity walls</h2>
+    <p class="muted" id="bookNote" style="margin-top:0"></p>
+    <div class="book-sum" id="bookSum"></div>
+  </section>
+
+  <section id="sec-help">
+    <h2>How to read this chart</h2>
+    <dl class="help">
+      <dt>Volume</dt><dd>Forex and CFD brokers report <b>tick volume</b> (the number of price changes), not traded contracts.
+        It follows real activity closely, but treat the volume-based signals below as estimates.</dd>
+      <dt>Volume profile (right side)</dt><dd>Volume traded at each price over the <b>visible</b> candles (it updates as you move the slider).
+        <b>POC</b> = the price with the most volume; the shaded <b>value area</b> holds 70% of it. Price often returns to the POC
+        and stalls at the edges of the value area.</dd>
+      <dt>Order book (right side)</dt><dd>Resting limit orders from your broker's market depth: buy orders (bids) in green below the price,
+        sell orders (asks) in red above it. Many forex brokers don't publish market depth; the page then says so.</dd>
+      <dt>Liquidity walls</dt><dd>Order-book levels holding at least 3× the typical size. They can slow or stop price, but they can also be pulled.</dd>
+      <dt>Liquidity pools</dt><dd>Two or more swing highs (or lows) at about the same price. Stop orders usually rest just beyond them,
+        so price is often drawn there. A <b>sweep</b> is a candle that pushes through a pool and closes back inside it (a stop hunt);
+        a close beyond it is a break.</dd>
+      <dt>Absorption</dt><dd>A candle with heavy volume (≥ 1.8× the 20-candle average) but a small range and body: aggressive orders
+        were soaked up by resting orders. Above the candle = selling absorbed buying (bearish); below = buying absorbed selling (bullish).</dd>
+      <dt>Exhaustion</dt><dd>A candle that makes a new 20-candle high (or low) after a move in that direction, on climax volume (≥ 2× average),
+        and closes back in the lower (upper) half with a long wick: the last buyers (sellers) stepped in and the move ran out of fuel.</dd>
+    </dl>
+    <p class="muted" style="margin-bottom:0">These are visual aids, not trade signals. Bots don't use them.</p>
+  </section>
+</main>
+<script src="/static/common.js?v=15"></script>
+<script src="/static/datatable.js?v=14"></script>
+<script src="/static/symbols.js?v=14"></script>
+<script src="/static/chart.js?v=2"></script>
+</body>
+</html>

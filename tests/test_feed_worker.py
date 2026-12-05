@@ -109,3 +109,19 @@ def test_feed_retries_once_on_dropped_connection(monkeypatch):
         return httpx.Response(200, json={"ok": True})
     monkeypatch.setattr(b._http, "get", flaky)
     assert b._get("/tick/EURUSD") == {"ok": True} and len(calls) == 2
+
+
+def test_market_chart_endpoint(feed_worker):
+    h = {"X-API-Key": "worker-key"}
+    r = httpx.get(f"{feed_worker}/api/market/EURUSD/chart", params={"timeframe": "M15", "bars": 200}, headers=h)
+    assert r.status_code == 200, r.text
+    d = r.json()
+    b = d["bars"]
+    assert len(b["t"]) >= 200 and all(len(b[k]) == len(b["t"]) for k in "ohlcv")
+    assert b["t"] == sorted(b["t"]) and d["digits"] > 0 and d["ask"] >= d["bid"]
+    assert d["book"] is None                              # the paper broker has no market depth
+    assert httpx.get(f"{feed_worker}/api/market/EURUSD/chart", params={"timeframe": "X9"}, headers=h).status_code == 400
+    assert httpx.get(f"{feed_worker}/api/market/EURUSD/chart").status_code == 401
+    # the order book also travels through the internal feed (paper accounts read it from the admin's MT5)
+    from app.brokers.feed_paper_broker import FeedPaperBroker
+    assert FeedPaperBroker(f"{feed_worker}/api/internal", "feed-key").market_book("EURUSD") is None

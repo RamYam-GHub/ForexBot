@@ -87,6 +87,9 @@ class FeedPaperBroker(PaperBroker):
         return self._frame(self._get("/bars_range", symbol=symbol.strip(), timeframe=timeframe,
                                      start=pd.Timestamp(start).isoformat(), end=pd.Timestamp(end).isoformat()))
 
+    def market_book(self, symbol):
+        return self._get(f"/book/{symbol.strip()}").get("book")
+
     def get_forming_bar(self, symbol, timeframe):
         d = self._get("/forming", symbol=symbol.strip(), timeframe=timeframe)
         if not d:

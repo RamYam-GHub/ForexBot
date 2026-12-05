@@ -327,6 +327,7 @@ def test_members_have_no_advisor_settings_or_ideas():
                          ("GET", "/api/settings"), ("PUT", "/api/settings")]:
         assert c.request(method, path).status_code == 403, path
     assert c.get("/strategies").status_code == 200
+    assert c.get("/chart").status_code == 200            # the market chart page is open to members
     a = client()
     login(a, "boss7@example.com")
     assert a.get("/advisor").status_code == 200 and a.get("/settings").status_code == 200

@@ -230,7 +230,23 @@ class MT5Broker(Broker):
         r = rates[0]
         t = self._to_utc(pd.DatetimeIndex(pd.to_datetime([int(r["time"])], unit="s")))[0]
         return {"time": t.isoformat(), "open": float(r["open"]), "high": float(r["high"]),
-                "low": float(r["low"]), "close": float(r["close"])}
+                "low": float(r["low"]), "close": float(r["close"]), "volume": int(r["tick_volume"])}
+
+    _BOOK_SIDE = {1: "sell", 2: "buy", 3: "sell", 4: "buy"}   # BOOK_TYPE_SELL, BUY, SELL_MARKET, BUY_MARKET
+
+    def market_book(self, symbol: str) -> list[dict] | None:
+        with self._lock:
+            s = self._select(symbol)
+            subs = self.__dict__.setdefault("_book_subs", {})
+            if s.name not in subs:
+                subs[s.name] = bool(mt5.market_book_add(s.name))    # subscribe once; False = no depth for it
+            if not subs[s.name]:
+                return None
+            book = mt5.market_book_get(s.name)
+        if book is None:
+            return None
+        return [{"price": float(b.price), "volume": float(getattr(b, "volume_dbl", 0) or b.volume),
+                 "side": self._BOOK_SIDE.get(b.type, "buy")} for b in book]
 
     def get_tick(self, symbol: str) -> Tick:
         with self._lock:

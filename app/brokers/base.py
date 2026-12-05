@@ -44,6 +44,11 @@ class Broker(ABC):
         """The still-forming candle {time (UTC), open, high, low, close}, or None if unavailable."""
         return None
 
+    def market_book(self, symbol: str) -> list[dict] | None:
+        """Order book (market depth) as [{price, volume, side: "buy"|"sell"}], [] while empty,
+        or None when the broker doesn't publish one for this symbol."""
+        return None
+
     @abstractmethod
     def get_tick(self, symbol: str) -> Tick: ...
 
