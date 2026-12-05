@@ -121,6 +121,7 @@
     const t = document.getElementById(a.getAttribute("href").slice(1));
     if (!t) return;
     e.preventDefault();
+    window.fbExpandSection?.(t.closest("section"));
     t.scrollIntoView({ behavior: "smooth", block: "start" });
     history.replaceState(null, "", a.getAttribute("href"));
     if (narrow()) set(true);
@@ -223,7 +224,7 @@
     header.after(bar);
     const lock = root => {
       root.querySelectorAll?.("button, input, select, textarea").forEach(el => {
-        if (el.closest(".user-menu") || el.closest("#sidebar") || el.closest(".ntf")) return;
+        if (el.closest(".user-menu") || el.closest("#sidebar") || el.closest(".ntf") || el.matches(".fold-btn")) return;
         if (!el.disabled) { el.disabled = true; el.dataset.locked = "1"; }
         if (el.matches("button") && !el.closest("header")) el.title = TIP.locked;
       });
@@ -346,4 +347,51 @@
     syncHeader();
     setInterval(syncHeader, 5000);
   }
+})();
+
+// ---------------------------------------------------------------- expand / collapse each section
+// Every <section> in <main> whose first element is an <h2> gets a ▾ button; clicking it (or a blank part of the
+// header) folds the section down to its header. The choice is remembered per page in this browser.
+(() => {
+  const KEY = "collapsed:" + location.pathname;
+  let saved;
+  try { saved = new Set(JSON.parse(localStorage.getItem(KEY) || "[]")); } catch { saved = new Set(); }
+  const save = () => localStorage.setItem(KEY, JSON.stringify([...saved]));
+
+  function setup(sec) {
+    const h = sec.firstElementChild;
+    if (!sec.id || !h || h.tagName !== "H2" || sec.dataset.fold) return;
+    sec.dataset.fold = "1";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "fold-btn";
+    btn.setAttribute("aria-controls", sec.id);
+    h.prepend(btn);
+    const set = (folded, remember = true) => {
+      sec.classList.toggle("fb-collapsed", folded);
+      btn.setAttribute("aria-expanded", String(!folded));
+      btn.title = folded ? "Expand this section" : "Collapse this section";
+      btn.setAttribute("aria-label", btn.title);
+      if (remember) { folded ? saved.add(sec.id) : saved.delete(sec.id); save(); }
+      if (!folded) window.dispatchEvent(new Event("resize"));     // charts inside re-measure their width
+    };
+    sec._fold = set;
+    btn.addEventListener("click", e => { e.stopPropagation(); set(!sec.classList.contains("fb-collapsed")); });
+    h.addEventListener("click", e => {
+      if (e.target.closest("button, a, input, select, textarea, label, summary, [role=group]")) return;
+      if (String(getSelection?.() || "")) return;                // selecting text, not toggling
+      set(!sec.classList.contains("fb-collapsed"));
+    });
+    set(saved.has(sec.id) && location.hash !== "#" + sec.id, false);
+  }
+
+  window.fbExpandSection = sec => { if (sec?._fold && sec.classList.contains("fb-collapsed")) sec._fold(false); };
+  // anything the page scrolls to (e.g. "Edit bot" jumping to the form) opens its section first
+  const scrollTo = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (...a) {
+    window.fbExpandSection(this.closest?.("section.fb-collapsed"));
+    return scrollTo.apply(this, a);
+  };
+  const run = () => document.querySelectorAll("main section").forEach(setup);
+  document.readyState === "loading" ? document.addEventListener("DOMContentLoaded", run) : run();
 })();

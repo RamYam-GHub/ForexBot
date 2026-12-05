@@ -50,6 +50,19 @@ section { background: var(--card); border: 1px solid var(--line); border-radius:
 h2 { font-size: 14px; font-weight: 600; margin: -16px -16px 14px; padding: 10px 16px; background: var(--subtle);
      border-bottom: 1px solid var(--line); border-radius: var(--radius) var(--radius) 0 0; color: var(--text); }
 
+/* ---------- expand / collapse sections ---------- */
+section[data-fold] > h2 { cursor: pointer; }
+.fold-btn { min-height: 0; width: 24px; height: 24px; padding: 0; margin: -2px 6px -2px -6px; border: 0; background: none;
+  color: var(--text); font-size: 17px; line-height: 1; vertical-align: middle; display: inline-grid; place-items: center;
+  border-radius: 4px; cursor: pointer; }
+.fold-btn::before { content: ""; width: 7px; height: 7px; border: solid currentColor; border-width: 0 2.5px 2.5px 0;
+  transform: translateY(-2px) rotate(45deg); transition: transform .15s; }
+.fold-btn:hover { background: var(--btn-hover); color: var(--text); }
+section.fb-collapsed .fold-btn::before { transform: translateX(-1px) rotate(-45deg); }
+section.fb-collapsed { padding-bottom: 0; }
+section.fb-collapsed > h2 { margin-bottom: 0; border-bottom: 0; border-radius: var(--radius); }
+section.fb-collapsed > :not(h2) { display: none !important; }
+
 /* ---------- tables ---------- */
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line-muted); white-space: nowrap; }
