@@ -17,7 +17,7 @@ from app.risk import DailyLossGuard, lots_for_risk, normalize_volume
 from app.storage import BotStore
 from app.strategies import create_strategy
 from app.rules import breakeven_sl, in_hours, parse_hours
-from app.trailing import compute_trailing_sl
+from app.trailing import compute_trailing_sl, money_to_price, money_trailing_sl
 
 log = logging.getLogger("engine")
 
@@ -124,23 +124,33 @@ class TradingEngine:
             try:
                 if bot.enabled:
                     self.process_bot(bot)
-                elif bot.trail_pips or bot.max_hold_bars or bot.breakeven_r:
+                else:
                     # stopped bot: no new trades, but keep managing the positions it still has open
-                    if not self.broker.positions(bot.symbol, bot.magic):
+                    strategy = self._strategy_or_none(bot)
+                    managed = bot.trail_pips or bot.max_hold_bars or bot.breakeven_r or (
+                        strategy is not None and (strategy.exit_at_bar_close or strategy.money_stops()))
+                    if not managed or not self.broker.positions(bot.symbol, bot.magic):
                         continue
                     info = self.broker.symbol_info(bot.symbol)
-                    self.manage_trailing(bot, info)
-                    self.manage_exits(bot, info)
+                    self.manage_trailing(bot, info, strategy)
+                    self.manage_exits(bot, info, strategy)
             except Exception as e:
                 log.exception("bot %s failed", bot.id)
                 self._event("error", str(e), bot)
 
+    @staticmethod
+    def _strategy_or_none(bot: BotConfig):
+        try:
+            return create_strategy(bot.strategy, bot.params)
+        except Exception:
+            return None
+
     def process_bot(self, bot: BotConfig) -> None:
         info = self.broker.symbol_info(bot.symbol)
-        self.manage_trailing(bot, info)
-        self.manage_exits(bot, info)
-
         strategy = create_strategy(bot.strategy, bot.params)
+        self.manage_trailing(bot, info, strategy)
+        self.manage_exits(bot, info, strategy)
+
         df = self.broker.get_bars(bot.symbol, bot.timeframe, strategy.min_bars + 50)
         if len(df) < strategy.min_bars:
             return
@@ -188,9 +198,9 @@ class TradingEngine:
             self._skip(bot, side, "global_max", f"{total}/{self.settings.max_open_positions} open overall",
                        last_closed, close_px)
             return
-        self.open_trade(bot, side, info, levels)
+        self.open_trade(bot, side, info, levels, strategy.money_stops())
 
-    def open_trade(self, bot: BotConfig, side: Side, info: SymbolInfo, levels=None) -> None:
+    def open_trade(self, bot: BotConfig, side: Side, info: SymbolInfo, levels=None, money: dict | None = None) -> None:
         tick = self.broker.get_tick(bot.symbol)
         buy = side == Side.BUY
         price = tick.ask if buy else tick.bid          # entry price
@@ -220,10 +230,21 @@ class TradingEngine:
                 self.notifier.send(f"⏭ {esc(bot.name)}: {side.value.upper()} {esc(bot.symbol)} skipped, {esc(reason)}")
                 return
             sl_dist = abs(price - sl)
+        elif money:
+            # stops in account currency (strategy setting): lots are fixed, the SL is the price move worth money["sl"]
+            lots = normalize_volume(bot.lots, info)
+            sl_pips = money_to_price(money["sl"], info.pip, info.pip_value_per_lot, lots) / info.pip
+            if sl_pips <= 0:
+                self._event("error", f"Can't size a ${money['sl']} stop: the broker gave no pip value for {bot.symbol}", bot)
+                return
+            sl, tp, sl_dist = self._pip_stops(bot.model_copy(update={"sl_pips": round(sl_pips, 2), "tp_pips": None}),
+                                              info, tick, buy, price, exit_px, min_dist, sign)
         else:
             sl, tp, sl_dist = self._pip_stops(bot, info, tick, buy, price, exit_px, min_dist, sign)
 
-        if bot.risk_percent:  # sized from the real SL distance (pips or strategy level)
+        if money:
+            pass                  # lots set above
+        elif bot.risk_percent:  # sized from the real SL distance (pips or strategy level)
             equity = self.broker.account_info()["equity"]
             lots = lots_for_risk(equity, bot.risk_percent, sl_dist / info.pip, info)
         else:
@@ -249,8 +270,17 @@ class TradingEngine:
             self.notifier.send(
                 f"{icon} <b>{side.value.upper()} {lots} {esc(bot.symbol)}</b> @ {r.price}\n"
                 f"SL {sl_txt} · TP {tp_txt}"
-                f"{f' · trail {bot.trail_pips}p' if bot.trail_pips else ''}\n"
+                f"{self._trail_text(bot, money)}\n"
                 f"Bot: {esc(bot.name)} ({esc(bot.strategy)} {bot.timeframe}) · #{r.ticket}")
+
+    @staticmethod
+    def _trail_text(bot: BotConfig, money: dict | None) -> str:
+        if money:
+            t = f" · SL ${money['sl']:g}"
+            if money.get("trail_start"):
+                t += f" · trail from +${money['trail_start']:g} (lock ${money.get('trail_lock', 0):g}, step ${money.get('trail_step', 0):g})"
+            return t
+        return f" · trail {bot.trail_pips}p" if bot.trail_pips else ""
 
     def _pip_stops(self, bot, info, tick, buy, price, exit_px, min_dist, sign):
         """SL/TP from the bot's pip settings, widened if they would be inside spread + broker minimum."""
@@ -273,15 +303,32 @@ class TradingEngine:
                         f"Using SL {sl_dist / info.pip:.0f} pips. Increase SL/TP for {bot.symbol}.", bot)
         return sl, tp, sl_dist
 
-    def manage_exits(self, bot: BotConfig, info: SymbolInfo) -> None:
-        """Time stop (max_hold_bars) and move-to-break-even (breakeven_r) for this bot's positions."""
-        if not (bot.max_hold_bars or bot.breakeven_r):
+    def manage_exits(self, bot: BotConfig, info: SymbolInfo, strategy=None) -> None:
+        """Exit at candle close (strategy rule), time stop (max_hold_bars) and move-to-break-even (breakeven_r)."""
+        at_close = bool(strategy is not None and strategy.exit_at_bar_close)
+        if not (bot.max_hold_bars or bot.breakeven_r or at_close):
             return
         positions = self.broker.positions(bot.symbol, bot.magic)
         if not positions:
             return
         now = datetime.now(timezone.utc)
         bar = timedelta(seconds=TIMEFRAME_SECONDS[bot.timeframe])
+        if at_close:
+            # close every trade opened before the candle that is forming now (= its candle has closed)
+            secs = TIMEFRAME_SECONDS[bot.timeframe]
+            bar_start = datetime.fromtimestamp(int(now.timestamp()) // secs * secs, timezone.utc)
+            still = []
+            for p in positions:
+                if p.open_time < bar_start:
+                    r = self.broker.close_position(p)
+                    self._event("info" if r.ok else "error", f"Candle closed: closing #{p.ticket} -> {r.message}", bot)
+                    if not r.ok:
+                        still.append(p)
+                else:
+                    still.append(p)
+            positions = still
+            if not positions or not (bot.max_hold_bars or bot.breakeven_r):
+                return
         tick = self.broker.get_tick(bot.symbol)
         min_dist = info.stops_level_points * info.point
         for p in positions:
@@ -307,8 +354,9 @@ class TradingEngine:
                     self._log_sl(p.ticket, new_sl, "break-even")
                 self._event("info" if r.ok else "error", f"Break-even #{p.ticket} SL {p.sl} -> {new_sl}: {r.message}", bot)
 
-    def manage_trailing(self, bot: BotConfig, info: SymbolInfo) -> None:
-        if not bot.trail_pips:
+    def manage_trailing(self, bot: BotConfig, info: SymbolInfo, strategy=None) -> None:
+        money = strategy.money_stops() if strategy is not None else None
+        if not (money.get("trail_start") if money else bot.trail_pips):
             return
         positions = self.broker.positions(bot.symbol, bot.magic)
         if not positions:
@@ -317,10 +365,14 @@ class TradingEngine:
         min_dist = info.stops_level_points * info.point
         for p in positions:
             price = tick.bid if p.side == Side.BUY else tick.ask
-            new_sl = compute_trailing_sl(p.side, p.open_price, price, p.sl,
-                                         bot.trail_pips * info.pip,
-                                         bot.trail_activation_pips * info.pip,
-                                         bot.trail_step_pips * info.pip)
+            if money:
+                new_sl = money_trailing_sl(p.side, p.open_price, price, p.sl, money,
+                                           info.pip, info.pip_value_per_lot, p.volume)
+            else:
+                new_sl = compute_trailing_sl(p.side, p.open_price, price, p.sl,
+                                             bot.trail_pips * info.pip,
+                                             bot.trail_activation_pips * info.pip,
+                                             bot.trail_step_pips * info.pip)
             if new_sl is None or abs(price - new_sl) < min_dist:
                 continue
             new_sl = round(new_sl, info.digits)

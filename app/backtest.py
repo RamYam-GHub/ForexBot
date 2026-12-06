@@ -4,6 +4,8 @@
 - trailing stop updated on each bar close (same function as live)
 - prices are BID; ask = bid + spread
 - one position at a time
+- strategies with exit_at_bar_close: the trade opened at a bar's open is closed at that bar's close; a dollar
+  trailing stop that started inside the bar is assumed hit if the bar's low (high for sells) reached it (conservative)
 """
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,7 +16,7 @@ import pandas as pd
 from app.models import Side
 from app.strategies.base import Strategy
 from app.rules import breakeven_sl, in_hours, parse_hours
-from app.trailing import compute_trailing_sl
+from app.trailing import compute_trailing_sl, money_to_price, money_trailing_sl
 
 
 @dataclass
@@ -45,6 +47,13 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, cfg: BacktestConfig) -> d
     else:
         signals = strategy.generate_signals(df).to_numpy()
     skipped = 0
+    money = strategy.money_stops()
+    at_close = strategy.exit_at_bar_close
+    if money:
+        # dollar stops -> pips at the backtest's lot size
+        to_pips = lambda m: money_to_price(m, cfg.pip, cfg.pip_value_per_lot, cfg.lots) / cfg.pip  # noqa: E731
+        cfg = BacktestConfig(**{**cfg.__dict__, "sl_pips": to_pips(money["sl"]), "tp_pips": None, "trail_pips": None,
+                                "breakeven_r": None})
     window = parse_hours(cfg.trade_hours)
     o, h, l, c = (df[k].to_numpy() for k in ("open", "high", "low", "close"))
     times = df.index
@@ -102,6 +111,17 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, cfg: BacktestConfig) -> d
             if pos["tp"] and l[i] + spread <= pos["tp"]:
                 close(i, min(pos["tp"], o[i] + spread), "tp"); continue
             exit_px = c[i] + spread
+        # 2b) exit at this bar's close (with the dollar trail that may have locked profit inside the bar)
+        if at_close:
+            if money and money.get("trail_start"):
+                buy = pos["side"] == Side.BUY
+                best = h[i] if buy else l[i] + spread               # most favourable close-side price in the bar
+                lock = money_trailing_sl(pos["side"], pos["entry"], best, pos["sl"], money,
+                                         cfg.pip, cfg.pip_value_per_lot, cfg.lots)
+                worst = l[i] if buy else h[i] + spread
+                if lock is not None and (worst <= lock if buy else worst >= lock):
+                    close(i, lock, "trail"); continue
+            close(i, exit_px, "candle close"); continue
         # 3) time stop and break-even on bar close
         if cfg.max_hold_bars and i - pos["i0"] >= cfg.max_hold_bars:
             close(i, exit_px, "time"); continue

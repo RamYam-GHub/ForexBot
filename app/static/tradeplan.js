@@ -146,6 +146,7 @@
     const rr = S.tpD ? (S.tpD / S.slD).toFixed(2) : null;
     const li = (k, v, cls = "") => el("div", { class: "tp-fact" }, el("span", {}, k), el("b", { class: cls }, v));
     facts.replaceChildren(
+      st?.money_stops ? el("div", { class: "tp-warn" }, `${st.name} sets its stop loss ($${st.money_stops.sl}) and trailing (from +$${st.money_stops.trail_start}, lock $${st.money_stops.trail_lock}, step $${st.money_stops.trail_step}) in dollars from its params${st.exit_at_bar_close ? " and closes every trade at the candle close" : ""}. The pip values below are not used for its trades.`) : "",
       st?.sets_own_stops ? el("div", { class: "tp-warn" }, `${st.name} sets its own SL/TP from price levels, so these pip values are not used for its trades. The picture shows the trailing / break-even rules only.`) : "",
       li("Risk at SL", `−${P(S.slD)} pips · −${money(S.slD / pip * perPip)} ${cur}`, "neg"),
       li("Target", S.tpD ? `+${P(S.tpD)} pips · +${money(S.tpD / pip * perPip)} ${cur}` : "none (exits by SL / trailing / opposite signal)", S.tpD ? "pos" : ""),

@@ -540,3 +540,79 @@ def test_api_rejects_wrong_timeframe_for_m1_strategy(tmp_path, monkeypatch):
                                                                 "symbol": "XAUUSD", "timeframe": "M1"})
         assert pv.status_code == 200 and "SL 0.5 (mid)" in pv.json()["overlays"]
     get_settings.cache_clear()
+
+
+# ---------------- candle_chase (1-minute candle chase, dollar stops, exit at candle close)
+class _NoNoise:
+    @staticmethod
+    def normal(*a, **k):
+        return 0.0
+
+
+def test_candle_chase_signals_and_metadata():
+    idx = pd.date_range("2026-12-01", periods=4, freq="1min", tz="UTC")
+    df = pd.DataFrame({"open": [1.0, 1.2, 1.1, 1.1], "high": [1.3] * 4, "low": [0.9] * 4,
+                       "close": [1.1, 1.1, 1.1, 1.0]}, index=idx)
+    s = create_strategy("candle_chase")
+    assert list(s.generate_signals(df)) == [1, -1, 0, -1]          # bullish, bearish, doji, bearish
+    meta = next(x for x in list_strategies() if x["name"] == "candle_chase")
+    assert meta["timeframes"] == ["M1"] and meta["exit_at_bar_close"] and meta["bot_defaults"]["lots"] == 0.1
+    assert meta["money_stops"] == {"sl": 5.0, "trail_start": 7.0, "trail_lock": 5.0, "trail_step": 2.0}
+    with pytest.raises(ValueError):
+        create_strategy("candle_chase", {"trail_lock_usd": 8})
+
+
+def test_money_trailing_steps():
+    from app.trailing import money_trailing_sl
+    ms = {"sl": 5, "trail_start": 7, "trail_lock": 5, "trail_step": 2}
+    e, pip = 1.10000, 0.0001                     # 0.1 lot x $10/pip/lot = $1 per pip
+    f = lambda price, sl: money_trailing_sl(Side.BUY, e, price, sl, ms, pip, 10.0, 0.1)  # noqa: E731
+    sl0 = e - 5 * pip
+    assert f(e + 6.9 * pip, sl0) is None                          # +$6.90: not yet
+    sl1 = f(e + 7.01 * pip, sl0)
+    assert sl1 == pytest.approx(e + 5.01 * pip)                      # +$7: lock $5
+    assert f(e + 8.9 * pip, sl1) is None                          # +$8.90: less than a $2 step
+    assert f(e + 9.01 * pip, sl1) == pytest.approx(e + 7.01 * pip)  # +$9: lock $7
+    sell = money_trailing_sl(Side.SELL, e, e - 7.01 * pip, e + 5 * pip, ms, pip, 10.0, 0.1)
+    assert sell == pytest.approx(e - 5.01 * pip)
+
+
+def test_engine_candle_chase_dollar_sl_trailing_and_exit_at_close(tmp_path):
+    from datetime import timedelta
+    broker = PaperBroker(spread_pips=0.0)
+    broker.get_tick("EURUSD")                                     # build the price series first
+    broker._rng = _NoNoise()
+    store = BotStore(tmp_path / "bots.json")
+    engine = TradingEngine(broker, store, Settings("paper", None, "", "", None, "", 1, tmp_path, 50, 5), FakeNotifier())
+    info = broker.symbol_info("EURUSD")
+    bot = store.create(BotSettings(strategy="candle_chase", timeframe="M1", lots=0.1, sl_pips=20, tp_pips=40))
+    strat = create_strategy("candle_chase")
+    px = broker.get_tick("EURUSD").ask
+    engine.open_trade(bot, Side.BUY, info, None, strat.money_stops())
+    [p] = broker.positions(magic=bot.magic)
+    assert p.volume == 0.1 and p.tp is None
+    assert p.sl == pytest.approx(round(px - 5 * info.pip, 5))     # $5 at 0.1 lot = 5 pips on EURUSD
+
+    broker._last_price["EURUSD"] = px + 7.2 * info.pip            # +$7.20 -> SL locks $5
+    engine.manage_trailing(bot, info, strat)
+    [p] = broker.positions(magic=bot.magic)
+    assert p.sl == pytest.approx(round(px + 5.2 * info.pip, 5))  # $2 behind the price, i.e. locks >= $5
+
+    engine.manage_exits(bot, info, strat)                         # same candle: stays open
+    assert len(broker.positions(magic=bot.magic)) == 1
+    p.open_time -= timedelta(minutes=2)                           # its candle has closed
+    engine.manage_exits(bot, info, strat)
+    assert broker.positions(magic=bot.magic) == []
+    assert any("Candle closed" in e["message"] for e in engine.events)
+
+
+def test_backtest_candle_chase_exits_in_the_entry_candle():
+    df = synthetic_bars(3000, freq="1min")
+    res = run_backtest(df, create_strategy("candle_chase"),
+                       BacktestConfig(spread_pips=0.5, pip_value_per_lot=10.0, lots=0.1))
+    trades = res["trades"]
+    assert len(trades) > 1000
+    assert all(t["entry_time"] == t["exit_time"] for t in trades)
+    assert {t["reason"] for t in trades} <= {"sl", "trail", "candle close", "end"}
+    assert min(t["profit"] for t in trades) >= -5.01               # never more than the $5 stop
+    assert all(t["profit"] >= 4.99 for t in trades if t["reason"] == "trail")

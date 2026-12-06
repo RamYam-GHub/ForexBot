@@ -24,6 +24,8 @@ class Strategy(ABC):
     param_info: ClassVar[dict[str, str]] = {}  # parameter -> meaning
     timeframes: ClassVar[list[str] | None] = None  # allowed timeframes (None = any)
     sets_own_stops: ClassVar[bool] = False         # True if generate_orders() supplies SL/TP prices
+    exit_at_bar_close: ClassVar[bool] = False      # True: the bot closes its trades at every candle close
+    bot_defaults: ClassVar[dict] = {}              # bot settings the form fills in when this strategy is picked
 
     def __init__(self, **params):
         unknown = set(params) - set(self.default_params)
@@ -43,6 +45,13 @@ class Strategy(ABC):
         """Optional. For strategies whose SL/TP are price levels (not fixed pips): return a DataFrame indexed
         like df with columns signal (+1/-1/0), sl, tp (prices) and optionally max_entry (worst acceptable
         entry price; NaN = no limit). Return None to use the bot's SL/TP pips."""
+        return None
+
+    def money_stops(self) -> dict | None:
+        """Optional. Stops in account currency instead of the bot's pips:
+        {"sl": loss at SL, "trail_start": profit that starts trailing (0 = off), "trail_lock": profit the SL locks
+        when trailing starts, "trail_step": each further profit step moves the SL by this much}.
+        Converted to price with the symbol's pip value at the trade's lot size."""
         return None
 
     def indicators(self, df: pd.DataFrame) -> dict:
@@ -84,6 +93,8 @@ def list_strategies() -> list[dict]:
     return [{"name": c.name, "description": c.description, "default_params": c.default_params,
              "rules": c.rules, "notes": c.notes, "param_info": c.param_info,
              "timeframes": c.timeframes, "sets_own_stops": c.sets_own_stops,
+             "exit_at_bar_close": c.exit_at_bar_close, "bot_defaults": c.bot_defaults,
+             "money_stops": c(**{}).money_stops() if c.money_stops is not Strategy.money_stops else None,
              "tf_advice": ADVICE.get(c.name, {}).get("tf", {}),
              "tf_advice_source": ADVICE.get(c.name, {}).get("source", ""),
              "improvements": ADVICE.get(c.name, {}).get("improvements", [])}

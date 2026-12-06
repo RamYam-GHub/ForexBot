@@ -172,6 +172,8 @@ function renderCards() {
       el("span", { class: "st-tfs", title: "Timeframe ratings from the backtests (see Timeframe tips)" }, ...tfs),
       el("span", { class: "st-meta" },
         s.sets_own_stops ? el("span", { class: "badge" }, "sets its own SL/TP") : "",
+        s.money_stops ? el("span", { class: "badge" }, "SL & trailing in $") : "",
+        s.exit_at_bar_close ? el("span", { class: "badge" }, "exits at candle close") : "",
         s.timeframes ? el("span", { class: "badge" }, s.timeframes.join("/") + " only") : "",
         el("span", {}, used.length ? `${used.length} bot${used.length > 1 ? "s" : ""} (${used.filter(b => b.enabled).length} running)` : "no bots yet")));
   }));
@@ -218,6 +220,12 @@ function selectStrategy(name, { keepParams = false } = {}) {
     if (s.timeframes && !s.timeframes.includes(f.elements.timeframe.value)) f.elements.timeframe.value = s.timeframes[0];
   }
   if (s.sets_own_stops) btf.elements.close_on_opposite.value = "false";
+  // settings this strategy needs (e.g. candle_chase: M1, 0.1 lots); not when loading an existing bot for editing
+  for (const [k, v] of Object.entries(s.bot_defaults || {})) {
+    for (const f of keepParams ? [btf] : [bf, btf]) {
+      if (f.elements[k]) f.elements[k].value = v === null || v === undefined ? "" : String(v);
+    }
+  }
   $("#detailsName").textContent = "· " + s.name;
   $("#btName").textContent = "· " + s.name;
   renderCards();
@@ -500,7 +508,7 @@ setInterval(() => refreshHeader().catch(() => {}), 5000);
 // members only get Pick a strategy, New bot and Backtest: the details panel script is admin-only
 if (!LIMITED) document.write('<script src="/static/strategy_guide.js?v=13"><\/script>');
 </script>
-<script src="/static/tradeplan.js?v=17"></script>
+<script src="/static/tradeplan.js?v=18"></script>
 <script>init();</script>
 <script src="/static/datatable.js?v=14"></script>
 <script src="/static/symbols.js?v=14"></script>
