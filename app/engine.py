@@ -9,15 +9,16 @@ from datetime import datetime, timedelta, timezone
 import pandas as pd
 
 from app.brokers.base import Broker
+from app.close_reasons import CloseReasons
 from app.config import Settings
 from app.history import trade_pips
-from app.models import TIMEFRAME_SECONDS, BotConfig, Position, Side, SymbolInfo
+from app.models import TIMEFRAME_SECONDS, BotConfig, Position, Side, SymbolInfo, resolve_stops
 from app.notifier import TelegramNotifier, esc
 from app.risk import DailyLossGuard, lots_for_risk, normalize_volume
 from app.storage import BotStore
 from app.strategies import create_strategy
 from app.rules import breakeven_sl, in_hours, parse_hours
-from app.trailing import compute_trailing_sl, money_to_price, money_trailing_sl
+from app.trailing import compute_trailing_sl
 
 log = logging.getLogger("engine")
 
@@ -28,6 +29,12 @@ class TradingEngine:
         self.broker, self.store, self.settings = broker, store, settings
         self.notifier = notifier or TelegramNotifier()
         self.guard = DailyLossGuard(settings.max_daily_loss_pct)
+        # why the engine closed each position; trade history shows it instead of MT5's generic "expert"
+        self.close_reasons = CloseReasons(settings.data_dir / "close_reasons.json")
+        _raw_history = broker.history
+        broker.history = lambda *a, **k: self.close_reasons.label(_raw_history(*a, **k))
+        # account-wide cap on open positions of all bots; the gateway admin can change it live (PUT /api/limits)
+        self.max_open_positions = settings.max_open_positions
         self.halted = False
         self.events: deque[dict] = deque(maxlen=500)
         self._last_bar: dict[str, pd.Timestamp] = {}
@@ -127,12 +134,14 @@ class TradingEngine:
                 else:
                     # stopped bot: no new trades, but keep managing the positions it still has open
                     strategy = self._strategy_or_none(bot)
-                    managed = bot.trail_pips or bot.max_hold_bars or bot.breakeven_r or (
-                        strategy is not None and (strategy.exit_at_bar_close or strategy.money_stops()))
+                    trails = bot.trail_start_money if bot.stop_mode == "money" else bot.trail_pips
+                    managed = trails or bot.max_hold_bars or bot.breakeven_r or (
+                        strategy is not None and strategy.exit_at_bar_close)
                     if not managed or not self.broker.positions(bot.symbol, bot.magic):
                         continue
                     info = self.broker.symbol_info(bot.symbol)
-                    self.manage_trailing(bot, info, strategy)
+                    bot = resolve_stops(bot, info.pip_value_per_lot)
+                    self.manage_trailing(bot, info)
                     self.manage_exits(bot, info, strategy)
             except Exception as e:
                 log.exception("bot %s failed", bot.id)
@@ -147,8 +156,9 @@ class TradingEngine:
 
     def process_bot(self, bot: BotConfig) -> None:
         info = self.broker.symbol_info(bot.symbol)
+        bot = resolve_stops(bot, info.pip_value_per_lot)    # $ stops -> pips at the bot's lot size
         strategy = create_strategy(bot.strategy, bot.params)
-        self.manage_trailing(bot, info, strategy)
+        self.manage_trailing(bot, info)
         self.manage_exits(bot, info, strategy)
 
         df = self.broker.get_bars(bot.symbol, bot.timeframe, strategy.min_bars + 50)
@@ -182,7 +192,7 @@ class TradingEngine:
         opposite = [p for p in mine if p.side != side]
         if bot.close_on_opposite and opposite:
             for p in opposite:
-                r = self.broker.close_position(p)
+                r = self._close(p, "opposite signal")
                 self._event("info" if r.ok else "error", f"Close opposite #{p.ticket}: {r.message}", bot)
             mine = self.broker.positions(bot.symbol, bot.magic)  # re-read: a close can fail
         # max_positions counts ALL of this bot's open positions (both directions)
@@ -192,15 +202,15 @@ class TradingEngine:
             self._skip(bot, side, "max_positions", f"{len(mine)}/{bot.max_positions} open", last_closed, close_px)
             return
         total = len(self.broker.positions())
-        if total >= self.settings.max_open_positions:
-            self._event("info", f"Global max open positions reached ({total}/{self.settings.max_open_positions}), "
+        if total >= self.max_open_positions:
+            self._event("info", f"Global max open positions reached ({total}/{self.max_open_positions}), "
                                 f"signal skipped", bot)
-            self._skip(bot, side, "global_max", f"{total}/{self.settings.max_open_positions} open overall",
+            self._skip(bot, side, "global_max", f"{total}/{self.max_open_positions} open overall",
                        last_closed, close_px)
             return
-        self.open_trade(bot, side, info, levels, strategy.money_stops())
+        self.open_trade(bot, side, info, levels)
 
-    def open_trade(self, bot: BotConfig, side: Side, info: SymbolInfo, levels=None, money: dict | None = None) -> None:
+    def open_trade(self, bot: BotConfig, side: Side, info: SymbolInfo, levels=None) -> None:
         tick = self.broker.get_tick(bot.symbol)
         buy = side == Side.BUY
         price = tick.ask if buy else tick.bid          # entry price
@@ -230,21 +240,10 @@ class TradingEngine:
                 self.notifier.send(f"⏭ {esc(bot.name)}: {side.value.upper()} {esc(bot.symbol)} skipped, {esc(reason)}")
                 return
             sl_dist = abs(price - sl)
-        elif money:
-            # stops in account currency (strategy setting): lots are fixed, the SL is the price move worth money["sl"]
-            lots = normalize_volume(bot.lots, info)
-            sl_pips = money_to_price(money["sl"], info.pip, info.pip_value_per_lot, lots) / info.pip
-            if sl_pips <= 0:
-                self._event("error", f"Can't size a ${money['sl']} stop: the broker gave no pip value for {bot.symbol}", bot)
-                return
-            sl, tp, sl_dist = self._pip_stops(bot.model_copy(update={"sl_pips": round(sl_pips, 2), "tp_pips": None}),
-                                              info, tick, buy, price, exit_px, min_dist, sign)
         else:
             sl, tp, sl_dist = self._pip_stops(bot, info, tick, buy, price, exit_px, min_dist, sign)
 
-        if money:
-            pass                  # lots set above
-        elif bot.risk_percent:  # sized from the real SL distance (pips or strategy level)
+        if bot.risk_percent:  # sized from the real SL distance (pips or strategy level)
             equity = self.broker.account_info()["equity"]
             lots = lots_for_risk(equity, bot.risk_percent, sl_dist / info.pip, info)
         else:
@@ -270,15 +269,16 @@ class TradingEngine:
             self.notifier.send(
                 f"{icon} <b>{side.value.upper()} {lots} {esc(bot.symbol)}</b> @ {r.price}\n"
                 f"SL {sl_txt} · TP {tp_txt}"
-                f"{self._trail_text(bot, money)}\n"
+                f"{self._trail_text(bot)}\n"
                 f"Bot: {esc(bot.name)} ({esc(bot.strategy)} {bot.timeframe}) · #{r.ticket}")
 
     @staticmethod
-    def _trail_text(bot: BotConfig, money: dict | None) -> str:
-        if money:
-            t = f" · SL ${money['sl']:g}"
-            if money.get("trail_start"):
-                t += f" · trail from +${money['trail_start']:g} (lock ${money.get('trail_lock', 0):g}, step ${money.get('trail_step', 0):g})"
+    def _trail_text(bot: BotConfig) -> str:
+        if bot.stop_mode == "money":
+            t = f" · SL ${bot.sl_money:g}" + (f" · TP ${bot.tp_money:g}" if bot.tp_money else "")
+            if bot.trail_start_money:
+                t += (f" · trail from +${bot.trail_start_money:g} (lock ${bot.trail_lock_money:g}, "
+                      f"step ${bot.trail_step_money:g})")
             return t
         return f" · trail {bot.trail_pips}p" if bot.trail_pips else ""
 
@@ -303,6 +303,14 @@ class TradingEngine:
                         f"Using SL {sl_dist / info.pip:.0f} pips. Increase SL/TP for {bot.symbol}.", bot)
         return sl, tp, sl_dist
 
+    def _close(self, p: Position, reason: str):
+        """Close a position and remember why (noted first, so a close seen by track_closures is already labelled)."""
+        self.close_reasons.record(p.ticket, reason)
+        r = self.broker.close_position(p)
+        if not r.ok:
+            self.close_reasons.record(p.ticket, "")       # not closed by us after all
+        return r
+
     def manage_exits(self, bot: BotConfig, info: SymbolInfo, strategy=None) -> None:
         """Exit at candle close (strategy rule), time stop (max_hold_bars) and move-to-break-even (breakeven_r)."""
         at_close = bool(strategy is not None and strategy.exit_at_bar_close)
@@ -320,7 +328,7 @@ class TradingEngine:
             still = []
             for p in positions:
                 if p.open_time < bar_start:
-                    r = self.broker.close_position(p)
+                    r = self._close(p, "candle close")
                     self._event("info" if r.ok else "error", f"Candle closed: closing #{p.ticket} -> {r.message}", bot)
                     if not r.ok:
                         still.append(p)
@@ -333,7 +341,7 @@ class TradingEngine:
         min_dist = info.stops_level_points * info.point
         for p in positions:
             if bot.max_hold_bars and now - p.open_time >= bot.max_hold_bars * bar:
-                r = self.broker.close_position(p)
+                r = self._close(p, "time stop")
                 self._event("info" if r.ok else "error",
                             f"Time stop #{p.ticket}: open for {bot.max_hold_bars} candles, closing -> {r.message}", bot)
                 continue
@@ -354,9 +362,9 @@ class TradingEngine:
                     self._log_sl(p.ticket, new_sl, "break-even")
                 self._event("info" if r.ok else "error", f"Break-even #{p.ticket} SL {p.sl} -> {new_sl}: {r.message}", bot)
 
-    def manage_trailing(self, bot: BotConfig, info: SymbolInfo, strategy=None) -> None:
-        money = strategy.money_stops() if strategy is not None else None
-        if not (money.get("trail_start") if money else bot.trail_pips):
+    def manage_trailing(self, bot: BotConfig, info: SymbolInfo) -> None:
+        """Pip trailing. Bots with $ stops arrive here already converted (resolve_stops)."""
+        if not bot.trail_pips:
             return
         positions = self.broker.positions(bot.symbol, bot.magic)
         if not positions:
@@ -365,14 +373,10 @@ class TradingEngine:
         min_dist = info.stops_level_points * info.point
         for p in positions:
             price = tick.bid if p.side == Side.BUY else tick.ask
-            if money:
-                new_sl = money_trailing_sl(p.side, p.open_price, price, p.sl, money,
-                                           info.pip, info.pip_value_per_lot, p.volume)
-            else:
-                new_sl = compute_trailing_sl(p.side, p.open_price, price, p.sl,
-                                             bot.trail_pips * info.pip,
-                                             bot.trail_activation_pips * info.pip,
-                                             bot.trail_step_pips * info.pip)
+            new_sl = compute_trailing_sl(p.side, p.open_price, price, p.sl,
+                                         bot.trail_pips * info.pip,
+                                         bot.trail_activation_pips * info.pip,
+                                         bot.trail_step_pips * info.pip)
             if new_sl is None or abs(price - new_sl) < min_dist:
                 continue
             new_sl = round(new_sl, info.digits)
@@ -454,7 +458,7 @@ class TradingEngine:
         closed = 0
         for p in self.broker.positions():
             if p.magic in magics:
-                r = self.broker.close_position(p)
+                r = self._close(p, "daily loss limit" if reason == "daily loss limit" else "kill switch")
                 closed += r.ok
                 self._event("info" if r.ok else "error", f"Kill switch close #{p.ticket}: {r.message}")
         self.notifier.send(f"🛑 <b>Kill switch</b> ({esc(reason)})\nAll bots disabled, {closed} position(s) closed.")

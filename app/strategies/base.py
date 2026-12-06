@@ -47,13 +47,6 @@ class Strategy(ABC):
         entry price; NaN = no limit). Return None to use the bot's SL/TP pips."""
         return None
 
-    def money_stops(self) -> dict | None:
-        """Optional. Stops in account currency instead of the bot's pips:
-        {"sl": loss at SL, "trail_start": profit that starts trailing (0 = off), "trail_lock": profit the SL locks
-        when trailing starts, "trail_step": each further profit step moves the SL by this much}.
-        Converted to price with the symbol's pip value at the trade's lot size."""
-        return None
-
     def indicators(self, df: pd.DataFrame) -> dict:
         """Series to draw in the details chart:
         {"overlays": {label: series on price scale},
@@ -94,7 +87,6 @@ def list_strategies() -> list[dict]:
              "rules": c.rules, "notes": c.notes, "param_info": c.param_info,
              "timeframes": c.timeframes, "sets_own_stops": c.sets_own_stops,
              "exit_at_bar_close": c.exit_at_bar_close, "bot_defaults": c.bot_defaults,
-             "money_stops": c(**{}).money_stops() if c.money_stops is not Strategy.money_stops else None,
              "tf_advice": ADVICE.get(c.name, {}).get("tf", {}),
              "tf_advice_source": ADVICE.get(c.name, {}).get("source", ""),
              "improvements": ADVICE.get(c.name, {}).get("improvements", [])}

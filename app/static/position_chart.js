@@ -239,7 +239,9 @@
     renderTrail();
   }
   const REASON = { sl: "stop loss", tp: "take profit", manual: "closed by you", client: "closed by you", expert: "closed by the bot",
-                   mobile: "closed (mobile)", web: "closed (web)", stop_out: "margin stop-out" };
+                   mobile: "closed (mobile)", web: "closed (web)", stop_out: "margin stop-out",
+                   "candle close": "candle close", "opposite signal": "opposite signal", "time stop": "time stop",
+                   "kill switch": "kill switch", "daily loss limit": "daily loss limit" };
   function closedNotes() {
     const p = D.position, c = D.closed, out = [], buy = p.side === "buy";
     const moved = p.initial_sl != null && p.sl != null && Math.abs(p.initial_sl - p.sl) > D.pip / 10;
@@ -249,7 +251,11 @@
             ? "the trailing stop / breakeven locked in part of the move" : "it was widened"})` : "") + ".",
       tp: `The take profit at ${fp(p.tp)} was hit.`,
       expert: "The bot closed it (opposite signal, time stop, kill switch or another rule).",
-      manual: "It was closed manually.", client: "It was closed manually.", stop_out: "The broker closed it on a margin stop-out." };
+      manual: "It was closed manually.", client: "It was closed manually.", stop_out: "The broker closed it on a margin stop-out.",
+      "candle close": "The bot closed it when its candle closed (the strategy exits every trade at the candle close).",
+      "opposite signal": "The bot closed it because the strategy signalled the other direction (Close on opposite = Yes).",
+      "time stop": "The bot closed it because it reached the time stop (maximum candles open).",
+      "kill switch": "It was closed by the kill switch.", "daily loss limit": "It was closed because the daily loss limit was hit." };
     out.push(why[c.reason] || `Closed (${c.reason}).`);
     out.push(`Result ${sgn(p.pips)} pips, ${money(p.profit)} ${D.currency} after commission and swap.`);
     if (c.mfe_pips != null) {

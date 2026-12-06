@@ -540,7 +540,7 @@ def restart_service(request: Request, ctx: Ctx = Depends(active)):
 _HOP = {"content-length", "transfer-encoding", "connection", "content-encoding"}
 
 
-ADMIN_ONLY_API = ("advisor", "recommendations", "ideas", "settings")   # Advisor, Settings, Improvement ideas
+ADMIN_ONLY_API = ("advisor", "recommendations", "ideas", "settings", "limits")   # Advisor, Settings, ideas, limits
 
 
 @app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH"])
@@ -770,7 +770,9 @@ def admin_users(status: str | None = None, ctx: Ctx = Depends(admin)):
 @app.get("/admin/users/{uid}")
 def admin_user(uid: int, days: int = 30, ctx: Ctx = Depends(admin)):
     u = _target(uid)
+    override = workers.limits()["members"].get(str(uid))
     return {"user": _me(u), "accounts": [_account_view(a, uid) for a in db.accounts(uid)],
+            "limits": {"max_open_positions": workers.max_positions_for(uid), "override": override},
             "report": _cached_report(uid, max(1, min(days, 3650)), 10), "audit": db.audit_log(30, uid)}
 
 
@@ -790,6 +792,37 @@ def admin_edit_user(uid: int, req: AdminUserReq, request: Request, ctx: Ctx = De
     if (chat != u["telegram_chat_id"] or req.role != u["role"]) and u["status"] == "active":
         workers.restart(uid)
     return _me(db.user(uid))
+
+
+class LimitReq(BaseModel):
+    max_open_positions: int | None = Field(None, ge=1, le=500)   # None = back to the default
+
+
+@app.get("/admin/limits")
+def admin_limits(ctx: Ctx = Depends(admin)):
+    lim = workers.limits()
+    return {"default": lim["default"] or workers.env_max_positions(), "default_from": "admin" if lim["default"] else ".env",
+            "env_default": workers.env_max_positions(), "members": lim["members"]}
+
+
+@app.put("/admin/limits")
+def admin_set_limits(req: LimitReq, request: Request, ctx: Ctx = Depends(admin)):
+    """Default max open positions for every account (members with their own value keep it). Applied live."""
+    workers.save_limits(default=req.max_open_positions)
+    errors = workers.push_limits()
+    db.audit(ctx.uid, "admin_limits", None, f"max_open_positions default={req.max_open_positions or '.env'}", _ip(request))
+    return {**admin_limits(ctx), "errors": {str(k): v for k, v in errors.items()}}
+
+
+@app.put("/admin/users/{uid}/limits")
+def admin_set_user_limits(uid: int, req: LimitReq, request: Request, ctx: Ctx = Depends(admin)):
+    """This member's own max open positions (None = use the default). Applied live."""
+    _target(uid)
+    workers.save_limits(member=(uid, req.max_open_positions))
+    errors = workers.push_limits([uid])
+    db.audit(ctx.uid, "admin_user_limits", uid, f"max_open_positions={req.max_open_positions or 'default'}", _ip(request))
+    return {"max_open_positions": workers.max_positions_for(uid), "override": req.max_open_positions,
+            "error": errors.get(uid)}
 
 
 def _ensure_paper(uid: int) -> None:

@@ -36,7 +36,7 @@
   <div class="stat"><span class="muted">Equity</span> <b id="equity">–</b></div>
   <span style="flex:1"></span>
 </header>
-<script src="/static/shell.js?v=21"></script>
+<script src="/static/shell.js?v=22"></script>
 <main>
   <section id="sec-bots">
     <h2 class="sec-head">Bots <span id="botCount" class="muted"></span>
@@ -69,7 +69,7 @@
   </section>
 </main>
 
-<script src="/static/common.js?v=15"></script>
+<script src="/static/common.js?v=16"></script>
 <script>
 let botFilter = localStorage.getItem("botFilter") || "active";
 document.querySelectorAll("[data-f]").forEach(b => {
@@ -105,8 +105,8 @@ async function refresh() {
                               c.checked = selected.has(b.id); return c; })()),
         el("td", {}, b.name), el("td", {}, b.symbol), el("td", {}, b.timeframe),
         el("td", { title: JSON.stringify(b.params) }, el("a", { href: `/strategies?s=${encodeURIComponent(b.strategy)}` }, b.strategy)),
-        el("td", {}, b.risk_percent ? b.risk_percent + "%" : b.lots + " lot"),
-        el("td", {}, `${b.sl_pips} / ${b.tp_pips ?? "–"} / ${b.trail_pips ?? "–"}`),
+        el("td", {}, b.risk_percent && b.stop_mode !== "money" ? b.risk_percent + "%" : b.lots + " lot"),
+        el("td", {}, stopsText(b)),
         el("td", {}, openBy[b.magic] || 0),
         el("td", {}, b.magic),
         el("td", {}, el("span", { class: "badge " + (b.enabled ? "on" : "") }, b.enabled ? "running" : "stopped")),
@@ -204,7 +204,7 @@ refresh();
 setInterval(refresh, 3000);
 </script>
 <link rel="stylesheet" href="/static/position_chart.css?v=17">
-<script src="/static/position_chart.js?v=20"></script>
+<script src="/static/position_chart.js?v=21"></script>
 <script src="/static/datatable.js?v=14"></script>
 <script src="/static/assistant.js?v=2"></script>
 </body>

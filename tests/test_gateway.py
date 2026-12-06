@@ -331,3 +331,33 @@ def test_members_have_no_advisor_settings_or_ideas():
     a = client()
     login(a, "boss7@example.com")
     assert a.get("/advisor").status_code == 200 and a.get("/settings").status_code == 200
+
+
+def test_admin_sets_max_open_positions_live(monkeypatch):
+    pushed = []
+    monkeypatch.setattr(gw.workers, "push_limits", lambda uids=None: pushed.append(uids) or {})
+    make_admin("boss8@example.com")
+    c = client()
+    register(c, "lim@example.com")
+    mid = gw.db.user_by_email("lim@example.com")["id"]
+    gw.db.update_user(mid, status="active")
+    login(c, "lim@example.com")
+    # members can't change limits: neither the gateway route nor their own service's endpoint
+    assert c.put("/admin/limits", json={"max_open_positions": 50}).status_code == 403
+    assert c.put("/api/limits", json={"max_open_positions": 50}).status_code == 403
+
+    a = client()
+    login(a, "boss8@example.com")
+    env_default = gw.workers.env_max_positions()
+    assert a.get("/admin/limits").json()["default"] == env_default
+    r = a.put("/admin/limits", json={"max_open_positions": 3}).json()
+    assert r["default"] == 3 and r["default_from"] == "admin" and pushed[-1] is None   # pushed to every service
+    assert gw.workers.max_positions_for(mid) == 3
+    r = a.put(f"/admin/users/{mid}/limits", json={"max_open_positions": 1}).json()
+    assert r["max_open_positions"] == 1 and pushed[-1] == [mid]
+    assert a.get(f"/admin/users/{mid}").json()["limits"] == {"max_open_positions": 1, "override": 1}
+    assert a.put(f"/admin/users/{mid}/limits", json={"max_open_positions": 0}).status_code in (400, 422)
+    a.put(f"/admin/users/{mid}/limits", json={"max_open_positions": None})          # back to the default
+    assert gw.workers.max_positions_for(mid) == 3
+    a.put("/admin/limits", json={"max_open_positions": None})                         # back to .env
+    assert gw.workers.max_positions_for(mid) == env_default

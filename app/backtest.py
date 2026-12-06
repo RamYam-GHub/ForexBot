@@ -6,6 +6,7 @@
 - one position at a time
 - strategies with exit_at_bar_close: the trade opened at a bar's open is closed at that bar's close; a dollar
   trailing stop that started inside the bar is assumed hit if the bar's low (high for sells) reached it (conservative)
+- stop_mode "money": the $ SL/TP/trailing are converted to pips at cfg.lots (same rule as live)
 """
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,7 +17,7 @@ import pandas as pd
 from app.models import Side
 from app.strategies.base import Strategy
 from app.rules import breakeven_sl, in_hours, parse_hours
-from app.trailing import compute_trailing_sl, money_to_price, money_trailing_sl
+from app.trailing import compute_trailing_sl
 
 
 @dataclass
@@ -35,6 +36,12 @@ class BacktestConfig:
     trade_hours: str | None = None       # entries only inside this UTC window
     max_hold_bars: int | None = None     # time stop
     breakeven_r: float | None = None     # SL to entry once profit >= r x initial risk
+    stop_mode: str = "pips"              # "money": use the $ fields below instead of the pip fields
+    sl_money: float = 5.0
+    tp_money: float | None = None
+    trail_start_money: float | None = None
+    trail_lock_money: float = 0.0
+    trail_step_money: float = 0.0
 
 
 def run_backtest(df: pd.DataFrame, strategy: Strategy, cfg: BacktestConfig) -> dict:
@@ -47,13 +54,9 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, cfg: BacktestConfig) -> d
     else:
         signals = strategy.generate_signals(df).to_numpy()
     skipped = 0
-    money = strategy.money_stops()
     at_close = strategy.exit_at_bar_close
-    if money:
-        # dollar stops -> pips at the backtest's lot size
-        to_pips = lambda m: money_to_price(m, cfg.pip, cfg.pip_value_per_lot, cfg.lots) / cfg.pip  # noqa: E731
-        cfg = BacktestConfig(**{**cfg.__dict__, "sl_pips": to_pips(money["sl"]), "tp_pips": None, "trail_pips": None,
-                                "breakeven_r": None})
+    if cfg.stop_mode == "money":
+        cfg = money_to_pips(cfg)
     window = parse_hours(cfg.trade_hours)
     o, h, l, c = (df[k].to_numpy() for k in ("open", "high", "low", "close"))
     times = df.index
@@ -113,11 +116,11 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, cfg: BacktestConfig) -> d
             exit_px = c[i] + spread
         # 2b) exit at this bar's close (with the dollar trail that may have locked profit inside the bar)
         if at_close:
-            if money and money.get("trail_start"):
+            if cfg.trail_pips:
                 buy = pos["side"] == Side.BUY
                 best = h[i] if buy else l[i] + spread               # most favourable close-side price in the bar
-                lock = money_trailing_sl(pos["side"], pos["entry"], best, pos["sl"], money,
-                                         cfg.pip, cfg.pip_value_per_lot, cfg.lots)
+                lock = compute_trailing_sl(pos["side"], pos["entry"], best, pos["sl"], cfg.trail_pips * pip,
+                                           cfg.trail_activation_pips * pip, cfg.trail_step_pips * pip)
                 worst = l[i] if buy else h[i] + spread
                 if lock is not None and (worst <= lock if buy else worst >= lock):
                     close(i, lock, "trail"); continue
@@ -146,6 +149,20 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, cfg: BacktestConfig) -> d
     if orders is not None:
         stats["signals_skipped"] = skipped
     return {"stats": stats, "trades": trades, "equity_curve": _equity_curve(trades)}
+
+
+def money_to_pips(cfg: BacktestConfig) -> BacktestConfig:
+    """$ stops -> pip stops at cfg.lots (same mapping as models.resolve_stops)."""
+    per_pip = cfg.pip_value_per_lot * cfg.lots
+    if per_pip <= 0:
+        raise ValueError("No pip value for this symbol: can't convert $ stops to pips")
+    p = lambda m: m / per_pip  # noqa: E731
+    start = cfg.trail_start_money
+    return BacktestConfig(**{**cfg.__dict__, "stop_mode": "pips", "sl_pips": p(cfg.sl_money),
+                             "tp_pips": p(cfg.tp_money) if cfg.tp_money else None,
+                             "trail_pips": p(start - cfg.trail_lock_money) if start else None,
+                             "trail_activation_pips": p(start) if start else 0,
+                             "trail_step_pips": p(cfg.trail_step_money) if start else 0})
 
 
 def _equity_curve(trades: list[dict]) -> list[dict]:

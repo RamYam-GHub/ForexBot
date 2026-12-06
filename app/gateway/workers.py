@@ -117,6 +117,7 @@ class WorkerManager:
         self._lock = threading.RLock()
         self._stop = threading.Event()
         self._pids_file = data_dir / "workers.json"
+        self._limits_file = data_dir / "limits.json"     # admin-set trading limits (Admin page)
         self._http = httpx.Client(timeout=httpx.Timeout(30, connect=3), limits=httpx.Limits(keepalive_expiry=2))
         self.installed_terminal = terminals.find_installed_terminal(env.get("MT5_PATH"))
 
@@ -233,7 +234,7 @@ class WorkerManager:
             "FB_WORKER": "1", "FB_PARENT_PID": str(os.getpid()), "PORT": str(_free_port()), "PYTHONUNBUFFERED": "1",
             "API_KEY": w.key, "FEED_KEY": w.feed_key, "DATA_DIR": str(member_dir),
             "POLL_SECONDS": e.get("POLL_SECONDS", "5"), "MAX_DAILY_LOSS_PCT": e.get("MAX_DAILY_LOSS_PCT", "3"),
-            "MAX_OPEN_POSITIONS": e.get("MAX_OPEN_POSITIONS", "5"), "ADVISOR_HOURS": e.get("ADVISOR_HOURS", "6") if is_admin else "0",
+            "MAX_OPEN_POSITIONS": str(self.max_positions_for(w.user_id)), "ADVISOR_HOURS": e.get("ADVISOR_HOURS", "6") if is_admin else "0",
             "MT5_SERVER_TZ": e.get("MT5_SERVER_TZ", "ny+7"),
             "TELEGRAM_BOT_TOKEN": e.get("TELEGRAM_BOT_TOKEN", "") if user["telegram_chat_id"] else "",
             "TELEGRAM_CHAT_ID": user["telegram_chat_id"] or "",
@@ -323,6 +324,58 @@ class WorkerManager:
             return "\n".join(lines[-n:])
         except (OSError, AttributeError):
             return ""
+
+    # ---------- admin-set limits ----------
+    def limits(self) -> dict:
+        """{"default": n | None, "members": {uid(str): n}}; default None = MAX_OPEN_POSITIONS from .env."""
+        try:
+            d = json.loads(self._limits_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            d = {}
+        return {"default": d.get("default"), "members": {str(k): int(v) for k, v in (d.get("members") or {}).items()}}
+
+    def env_max_positions(self) -> int:
+        try:
+            return max(1, int(self.env.get("MAX_OPEN_POSITIONS", "5")))
+        except ValueError:
+            return 5
+
+    def max_positions_for(self, uid: int) -> int:
+        lim = self.limits()
+        return int(lim["members"].get(str(int(uid))) or lim["default"] or self.env_max_positions())
+
+    def save_limits(self, default: int | None = ..., member: tuple[int, int | None] | None = None) -> dict:
+        with self._lock:
+            lim = self.limits()
+            if default is not ...:
+                lim["default"] = default
+            if member is not None:
+                uid, n = member
+                if n is None:
+                    lim["members"].pop(str(int(uid)), None)
+                else:
+                    lim["members"][str(int(uid))] = int(n)
+            self._limits_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self._limits_file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(lim, indent=2), encoding="utf-8")
+            tmp.replace(self._limits_file)
+            return lim
+
+    def push_limits(self, uids=None) -> dict:
+        """Apply the current limits to running services now (no restart). Returns {uid: error} for failures."""
+        errors = {}
+        for uid in list(uids if uids is not None else self.workers):
+            w = self.workers.get(uid)
+            if not w or w.status != "running":
+                continue                      # picks the value up from its environment when it starts
+            try:
+                r = self.call(uid, "PUT", "/api/limits", json={"max_open_positions": self.max_positions_for(uid)},
+                              timeout=10)
+                if r.status_code != 200:
+                    errors[uid] = f"HTTP {r.status_code}"
+            except Exception as e:  # noqa: BLE001
+                errors[uid] = str(e)
+        return errors
 
     # ---------- requests to workers ----------
     def get(self, uid: int) -> Worker | None:

@@ -38,6 +38,27 @@ function formData(form) {
   return d;
 }
 
+/** Short SL / TP / trailing text for a bot, in pips or in $ (stop_mode "money"). */
+function stopsText(b) {
+  const n = v => +Number(v).toFixed(2);
+  if (b.stop_mode === "money")
+    return `SL $${n(b.sl_money)} / TP ${b.tp_money ? "$" + n(b.tp_money) : "–"} / trail ` +
+      (b.trail_start_money ? `from +$${n(b.trail_start_money)} (lock $${n(b.trail_lock_money || 0)}, step $${n(b.trail_step_money || 0)})` : "–");
+  return `SL ${b.sl_pips} / TP ${b.tp_pips ?? "–"} / trail ${b.trail_pips ?? "–"} pips`;
+}
+
+/** Form values with the $ stops converted to pip fields (same rule as the server's resolve_stops), so pip-based
+ *  previews work for both modes. q = /api/quote result (pip_value_per_lot); lots = the trade's lot size. */
+function pipStops(d, q, lots) {
+  if (!d || d.stop_mode !== "money" || !q) return d;
+  const perPip = (q.pip_value_per_lot || 0) * (lots ?? d.lots ?? 0);
+  if (!(perPip > 0)) return d;
+  const p = m => Math.round(m / perPip * 100) / 100, st = d.trail_start_money;
+  return { ...d, sl_pips: p(d.sl_money || 0), tp_pips: d.tp_money ? p(d.tp_money) : null,
+           trail_pips: st ? p(st - (d.trail_lock_money || 0)) : null, trail_activation_pips: st ? p(st) : 0,
+           trail_step_pips: st ? p(d.trail_step_money || 0) : 0, risk_percent: null };
+}
+
 /** Broker badge, balance and equity in the header. Returns the status object. */
 async function refreshHeader() {
   try {

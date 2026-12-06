@@ -98,7 +98,7 @@
         .finally(() => { G.previewKey = pKey; G.previewAt = Date.now(); }));
     }
     await Promise.all(jobs);
-    if (seq === G.seq) render(d);
+    if (seq === G.seq) render(pipStops(d, G.quote));   // $ stops shown as their pip equivalents
   }
 
   // ------------------------------------------------------------------ helpers
@@ -135,6 +135,7 @@
   function plan(d) {
     const Q = G.quote;
     if (!Q) return null;
+    d = pipStops(d, Q);                      // stops in $: work with their pip equivalents at the bot's lots
     const pip = Q.pip, dg = Q.digits, pv = Q.pip_value_per_lot || 10, cur = Q.currency || "";
     const step = Q.volume_step || 0.01;
     const stepDec = Math.max(0, Math.round(-Math.log10(step)));

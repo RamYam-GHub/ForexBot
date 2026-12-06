@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Strategies · Forex Bot</title>
 <link rel="stylesheet" href="/static/theme.css?v=24">
-<link rel="stylesheet" href="/static/strategy_guide.css?v=15">
+<link rel="stylesheet" href="/static/strategy_guide.css?v=16">
 <link rel="stylesheet" href="/static/recs.css?v=13">
 <style>
   .st-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:12px; }
@@ -33,6 +33,7 @@
   .name-auto:empty { display:none; }
   .name-auto a { cursor:pointer; }
   .edit-banner { background:var(--accent-subtle); border:1px solid #54aeff66; border-radius:var(--radius); padding:6px 12px; margin-bottom:12px; font-size:13px; }
+  form[data-stops="money"] .stop-pips, form:not([data-stops="money"]) .stop-money { display: none; }
 </style>
 <link rel="stylesheet" href="/static/datatable.css?v=14">
 <link rel="stylesheet" href="/static/assistant.css?v=1">
@@ -45,7 +46,7 @@
   <div class="stat"><span class="muted">Equity</span> <b id="equity">–</b></div>
   <span style="flex:1"></span>
 </header>
-<script src="/static/shell.js?v=21"></script>
+<script src="/static/shell.js?v=22"></script>
 <main>
   <section id="sec-pick">
     <h2>Strategies <span class="muted">· pick one to see how it trades, create a bot and backtest it</span></h2>
@@ -65,12 +66,19 @@
           <option>H1</option><option>H4</option><option>D1</option></select></label>
         <label>Strategy <select name="strategy" class="strategySelect"></select></label>
         <label>Lots <input name="lots" type="number" step="0.01" value="0.01"></label>
-        <label>Risk % (overrides lots) <input name="risk_percent" type="number" step="0.1"></label>
-        <label>SL pips <input name="sl_pips" type="number" step="0.1" value="20"></label>
-        <label>TP pips <input name="tp_pips" type="number" step="0.1" value="40"></label>
-        <label>Trailing pips <input name="trail_pips" type="number" step="0.1" value="15"></label>
-        <label>Trail activation pips <input name="trail_activation_pips" type="number" step="0.1" value="10"></label>
-        <label>Trail step pips <input name="trail_step_pips" type="number" step="0.1" value="1"></label>
+        <label class="stop-pips">Risk % (overrides lots) <input name="risk_percent" type="number" step="0.1"></label>
+        <label>Stops in <select name="stop_mode" title="Set the SL, TP and trailing stop in pips, or in dollars (account currency) at the lot size">
+          <option value="pips">Pips</option><option value="money">Dollars ($)</option></select></label>
+        <label class="stop-pips">SL pips <input name="sl_pips" type="number" step="0.1" value="20"></label>
+        <label class="stop-pips">TP pips <input name="tp_pips" type="number" step="0.1" value="40"></label>
+        <label class="stop-pips">Trailing pips <input name="trail_pips" type="number" step="0.1" value="15"></label>
+        <label class="stop-pips">Trail activation pips <input name="trail_activation_pips" type="number" step="0.1" value="10"></label>
+        <label class="stop-pips">Trail step pips <input name="trail_step_pips" type="number" step="0.1" value="1"></label>
+        <label class="stop-money">SL $ <input name="sl_money" type="number" step="0.01" min="0.01" value="5" title="Loss when the stop loss is hit, at this bot's lot size"></label>
+        <label class="stop-money">TP $ <input name="tp_money" type="number" step="0.01" min="0.01" placeholder="none" title="Profit at the take profit; empty = no TP"></label>
+        <label class="stop-money">Trail start $ <input name="trail_start_money" type="number" step="0.01" min="0.01" placeholder="off" title="Open profit that starts the trailing stop; empty = no trailing"></label>
+        <label class="stop-money">Trail lock $ <input name="trail_lock_money" type="number" step="0.01" min="0" value="0" title="Profit the SL locks in when trailing starts (below Trail start $)"></label>
+        <label class="stop-money">Trail step $ <input name="trail_step_money" type="number" step="0.01" min="0" value="0" title="After trailing starts, each further move of this much profit moves the SL by the same amount"></label>
         <label>Max positions <input name="max_positions" type="number" value="1"></label>
         <label>Close on opposite <select name="close_on_opposite"><option value="true">Yes</option><option value="false">No</option></select></label>
         <label>Trading hours (UTC) <input name="trade_hours" placeholder="any time, e.g. 07:00-20:00"></label>
@@ -122,10 +130,17 @@
           <option>M1</option><option>M5</option><option selected>M15</option><option>M30</option><option>H1</option><option>H4</option><option>D1</option></select></label>
         <label>Bars <input name="bars" type="number" value="5000"></label>
         <label>CSV file <input name="csv_file" placeholder="EURUSD_M15.csv"></label>
-        <label>SL pips <input name="sl_pips" type="number" step="0.1" value="20"></label>
-        <label>TP pips <input name="tp_pips" type="number" step="0.1" value="40"></label>
-        <label>Trailing pips <input name="trail_pips" type="number" step="0.1" value="15"></label>
-        <label>Trail activation <input name="trail_activation_pips" type="number" step="0.1" value="10"></label>
+        <label>Stops in <select name="stop_mode" title="Set the SL, TP and trailing stop in pips, or in dollars (account currency) at the lot size">
+          <option value="pips">Pips</option><option value="money">Dollars ($)</option></select></label>
+        <label class="stop-pips">SL pips <input name="sl_pips" type="number" step="0.1" value="20"></label>
+        <label class="stop-pips">TP pips <input name="tp_pips" type="number" step="0.1" value="40"></label>
+        <label class="stop-pips">Trailing pips <input name="trail_pips" type="number" step="0.1" value="15"></label>
+        <label class="stop-pips">Trail activation <input name="trail_activation_pips" type="number" step="0.1" value="10"></label>
+        <label class="stop-money">SL $ <input name="sl_money" type="number" step="0.01" min="0.01" value="5" title="Loss when the stop loss is hit, at this bot's lot size"></label>
+        <label class="stop-money">TP $ <input name="tp_money" type="number" step="0.01" min="0.01" placeholder="none" title="Profit at the take profit; empty = no TP"></label>
+        <label class="stop-money">Trail start $ <input name="trail_start_money" type="number" step="0.01" min="0.01" placeholder="off" title="Open profit that starts the trailing stop; empty = no trailing"></label>
+        <label class="stop-money">Trail lock $ <input name="trail_lock_money" type="number" step="0.01" min="0" value="0" title="Profit the SL locks in when trailing starts (below Trail start $)"></label>
+        <label class="stop-money">Trail step $ <input name="trail_step_money" type="number" step="0.01" min="0" value="0" title="After trailing starts, each further move of this much profit moves the SL by the same amount"></label>
         <label>Spread pips <input name="spread_pips" type="number" step="0.1" placeholder="live spread"></label>
         <label>Commission pips <input name="commission_pips" type="number" step="0.1" value="0"></label>
         <label>Lots <input name="lots" type="number" step="0.01" value="1"></label>
@@ -143,10 +158,15 @@
   </section>
 </main>
 
-<script src="/static/common.js?v=15"></script>
+<script src="/static/common.js?v=16"></script>
 <script src="/static/recs.js?v=13"></script>
 <script>
 const bf = $("#botForm"), btf = $("#btForm");
+// "Stops in": show the pip fields or the $ fields (also after values are filled in by code: forms fire "change")
+for (const f of [bf, btf]) {
+  const sync = () => { f.dataset.stops = f.elements.stop_mode.value; };
+  f.addEventListener("change", sync); f.addEventListener("input", sync); sync();
+}
 const params = new URLSearchParams(location.search);
 let editingId = null, current = null, bots = [];
 const LIMITED = window.FB_ME?.role !== "admin";     // members: no Improvement ideas / Details & trade plan
@@ -427,7 +447,7 @@ bf.onsubmit = async ev => {
     const wasEdit = !!editingId;
     $("#saveBtn").disabled = true;
     const b = await api(editingId ? `/api/bots/${editingId}` : "/api/bots", { method: editingId ? "PUT" : "POST", body: JSON.stringify(d) });
-    const summary = `${b.symbol} · ${b.timeframe} · ${b.strategy} · ${b.risk_percent ? b.risk_percent + "% risk" : b.lots + " lot"} · SL ${b.sl_pips} / TP ${b.tp_pips ?? "–"} pips`;
+    const summary = `${b.symbol} · ${b.timeframe} · ${b.strategy} · ${b.risk_percent && b.stop_mode !== "money" ? b.risk_percent + "% risk" : b.lots + " lot"} · ${stopsText(b)}`;
     const detail = wasEdit
       ? (b.enabled ? "The bot is running: the new settings apply from the next candle. Open trades are kept."
                    : "The bot is stopped. Press Start on the Dashboard when you want it to trade.")
@@ -449,8 +469,10 @@ bf.onsubmit = async ev => {
 
 $("#btSync").onclick = () => {
   for (const k of ["symbol", "timeframe", "params", "sl_pips", "tp_pips", "trail_pips", "trail_activation_pips", "close_on_opposite",
-                   "trade_hours", "max_hold_bars", "breakeven_r"])
+                   "trade_hours", "max_hold_bars", "breakeven_r", "lots", "stop_mode", "sl_money", "tp_money",
+                   "trail_start_money", "trail_lock_money", "trail_step_money"])
     if (btf.elements[k] && bf.elements[k]) btf.elements[k].value = bf.elements[k].value;
+  btf.dispatchEvent(new Event("change"));
   btf.elements.strategy.value = bf.elements.strategy.value;
   $("#btMsg").textContent = "Copied the bot settings. Press Run backtest.";
 };
@@ -506,9 +528,9 @@ setInterval(() => refreshHeader().catch(() => {}), 5000);
 </script>
 <script>
 // members only get Pick a strategy, New bot and Backtest: the details panel script is admin-only
-if (!LIMITED) document.write('<script src="/static/strategy_guide.js?v=13"><\/script>');
+if (!LIMITED) document.write('<script src="/static/strategy_guide.js?v=14"><\/script>');
 </script>
-<script src="/static/tradeplan.js?v=18"></script>
+<script src="/static/tradeplan.js?v=19"></script>
 <script>init();</script>
 <script src="/static/datatable.js?v=14"></script>
 <script src="/static/symbols.js?v=14"></script>

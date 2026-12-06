@@ -542,7 +542,7 @@ def test_api_rejects_wrong_timeframe_for_m1_strategy(tmp_path, monkeypatch):
     get_settings.cache_clear()
 
 
-# ---------------- candle_chase (1-minute candle chase, dollar stops, exit at candle close)
+# ---------------- candle_chase + stops in dollars (stop_mode = "money")
 class _NoNoise:
     @staticmethod
     def normal(*a, **k):
@@ -556,28 +556,38 @@ def test_candle_chase_signals_and_metadata():
     s = create_strategy("candle_chase")
     assert list(s.generate_signals(df)) == [1, -1, 0, -1]          # bullish, bearish, doji, bearish
     meta = next(x for x in list_strategies() if x["name"] == "candle_chase")
-    assert meta["timeframes"] == ["M1"] and meta["exit_at_bar_close"] and meta["bot_defaults"]["lots"] == 0.1
-    assert meta["money_stops"] == {"sl": 5.0, "trail_start": 7.0, "trail_lock": 5.0, "trail_step": 2.0}
+    d = meta["bot_defaults"]
+    assert meta["timeframes"] == ["M1"] and meta["exit_at_bar_close"]
+    assert (d["lots"], d["stop_mode"], d["sl_money"], d["trail_start_money"], d["trail_lock_money"],
+            d["trail_step_money"]) == (0.1, "money", 5, 7, 5, 2)
+    BotSettings(strategy="candle_chase", **d)                        # the defaults are valid bot settings
+
+
+def test_resolve_stops_money_to_pips():
+    from app.models import resolve_stops
+    s = BotSettings(lots=0.1, risk_percent=1, stop_mode="money", sl_money=5, tp_money=12,
+                    trail_start_money=7, trail_lock_money=5, trail_step_money=2)
+    r = resolve_stops(s, pip_value_per_lot=10.0)                     # 0.1 lot x $10 = $1 per pip
+    assert (r.sl_pips, r.tp_pips, r.trail_pips, r.trail_activation_pips, r.trail_step_pips) == (5, 12, 2, 7, 2)
+    assert r.risk_percent is None
+    assert resolve_stops(s, 10.0, lots=1.0).sl_pips == 0.5
+    p = BotSettings(sl_pips=20)
+    assert resolve_stops(p, 10.0) is p                                # pip mode untouched
     with pytest.raises(ValueError):
-        create_strategy("candle_chase", {"trail_lock_usd": 8})
-
-
-def test_money_trailing_steps():
-    from app.trailing import money_trailing_sl
-    ms = {"sl": 5, "trail_start": 7, "trail_lock": 5, "trail_step": 2}
-    e, pip = 1.10000, 0.0001                     # 0.1 lot x $10/pip/lot = $1 per pip
-    f = lambda price, sl: money_trailing_sl(Side.BUY, e, price, sl, ms, pip, 10.0, 0.1)  # noqa: E731
+        BotSettings(stop_mode="money", trail_start_money=7, trail_lock_money=7)
+    # the trailing rule in $: +$7 locks $5, then every $2 moves it $2
+    e, pip = 1.10000, 0.0001
+    f = lambda price, sl: compute_trailing_sl(Side.BUY, e, price, sl, r.trail_pips * pip,  # noqa: E731
+                                              r.trail_activation_pips * pip, r.trail_step_pips * pip)
     sl0 = e - 5 * pip
-    assert f(e + 6.9 * pip, sl0) is None                          # +$6.90: not yet
+    assert f(e + 6.9 * pip, sl0) is None
     sl1 = f(e + 7.01 * pip, sl0)
-    assert sl1 == pytest.approx(e + 5.01 * pip)                      # +$7: lock $5
-    assert f(e + 8.9 * pip, sl1) is None                          # +$8.90: less than a $2 step
-    assert f(e + 9.01 * pip, sl1) == pytest.approx(e + 7.01 * pip)  # +$9: lock $7
-    sell = money_trailing_sl(Side.SELL, e, e - 7.01 * pip, e + 5 * pip, ms, pip, 10.0, 0.1)
-    assert sell == pytest.approx(e - 5.01 * pip)
+    assert sl1 == pytest.approx(e + 5.01 * pip)
+    assert f(e + 8.9 * pip, sl1) is None
+    assert f(e + 9.01 * pip, sl1) == pytest.approx(e + 7.01 * pip)
 
 
-def test_engine_candle_chase_dollar_sl_trailing_and_exit_at_close(tmp_path):
+def test_engine_money_stops_trailing_and_exit_at_close(tmp_path):
     from datetime import timedelta
     broker = PaperBroker(spread_pips=0.0)
     broker.get_tick("EURUSD")                                     # build the price series first
@@ -585,34 +595,101 @@ def test_engine_candle_chase_dollar_sl_trailing_and_exit_at_close(tmp_path):
     store = BotStore(tmp_path / "bots.json")
     engine = TradingEngine(broker, store, Settings("paper", None, "", "", None, "", 1, tmp_path, 50, 5), FakeNotifier())
     info = broker.symbol_info("EURUSD")
-    bot = store.create(BotSettings(strategy="candle_chase", timeframe="M1", lots=0.1, sl_pips=20, tp_pips=40))
+    d = create_strategy("candle_chase").bot_defaults
+    bot = store.create(BotSettings(strategy="candle_chase", symbol="EURUSD", **d))
+    from app.models import resolve_stops
+    rbot = resolve_stops(bot, info.pip_value_per_lot)
     strat = create_strategy("candle_chase")
     px = broker.get_tick("EURUSD").ask
-    engine.open_trade(bot, Side.BUY, info, None, strat.money_stops())
+    engine.open_trade(rbot, Side.BUY, info)
     [p] = broker.positions(magic=bot.magic)
     assert p.volume == 0.1 and p.tp is None
     assert p.sl == pytest.approx(round(px - 5 * info.pip, 5))     # $5 at 0.1 lot = 5 pips on EURUSD
 
-    broker._last_price["EURUSD"] = px + 7.2 * info.pip            # +$7.20 -> SL locks $5
-    engine.manage_trailing(bot, info, strat)
+    broker._last_price["EURUSD"] = px + 7.2 * info.pip            # +$7.20 -> SL $2 behind = locks $5.20
+    engine.manage_trailing(rbot, info)
     [p] = broker.positions(magic=bot.magic)
-    assert p.sl == pytest.approx(round(px + 5.2 * info.pip, 5))  # $2 behind the price, i.e. locks >= $5
+    assert p.sl == pytest.approx(round(px + 5.2 * info.pip, 5))
 
-    engine.manage_exits(bot, info, strat)                         # same candle: stays open
+    engine.manage_exits(rbot, info, strat)                        # same candle: stays open
     assert len(broker.positions(magic=bot.magic)) == 1
     p.open_time -= timedelta(minutes=2)                           # its candle has closed
-    engine.manage_exits(bot, info, strat)
+    engine.manage_exits(rbot, info, strat)
     assert broker.positions(magic=bot.magic) == []
     assert any("Candle closed" in e["message"] for e in engine.events)
 
 
-def test_backtest_candle_chase_exits_in_the_entry_candle():
+def test_backtest_money_stops_and_exit_in_entry_candle():
     df = synthetic_bars(3000, freq="1min")
-    res = run_backtest(df, create_strategy("candle_chase"),
-                       BacktestConfig(spread_pips=0.5, pip_value_per_lot=10.0, lots=0.1))
-    trades = res["trades"]
+    cfg = BacktestConfig(spread_pips=0.5, pip_value_per_lot=10.0, lots=0.1, stop_mode="money", sl_money=5,
+                         tp_money=None, trail_start_money=7, trail_lock_money=5, trail_step_money=2)
+    trades = run_backtest(df, create_strategy("candle_chase"), cfg)["trades"]
     assert len(trades) > 1000
     assert all(t["entry_time"] == t["exit_time"] for t in trades)
     assert {t["reason"] for t in trades} <= {"sl", "trail", "candle close", "end"}
     assert min(t["profit"] for t in trades) >= -5.01               # never more than the $5 stop
     assert all(t["profit"] >= 4.99 for t in trades if t["reason"] == "trail")
+    # $ stops work for any strategy: $20 SL at 0.1 lot = 20 pips
+    res = run_backtest(synthetic_bars(), create_strategy("sma_cross"),
+                       BacktestConfig(pip_value_per_lot=10.0, lots=0.1, stop_mode="money", sl_money=20, tp_money=40))
+    assert all(t["pips"] >= -20.01 - 0 for t in res["trades"] if t["reason"] == "sl")
+
+
+def test_legacy_candle_chase_params_are_upgraded():
+    old = {"strategy": "candle_chase", "timeframe": "M1", "lots": 0.1, "sl_pips": 20,
+           "params": {"sl_usd": 5, "trail_start_usd": 7, "trail_lock_usd": 5, "trail_step_usd": 2}}
+    s = BotSettings(**old)
+    assert s.params == {} and s.stop_mode == "money"
+    assert (s.sl_money, s.tp_money, s.trail_start_money, s.trail_lock_money, s.trail_step_money) == (5, None, 7, 5, 2)
+    create_strategy(s.strategy, s.params)
+    # a form already in $ mode keeps its own $ values; only the stale params are dropped
+    f = BotSettings(**{**old, "stop_mode": "money", "sl_money": 9})
+    assert f.params == {} and f.sl_money == 9
+
+
+def test_worker_limits_endpoint_changes_engine_cap(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("BROKER", "paper")
+    monkeypatch.setenv("API_KEY", "k")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "")
+    from app.config import get_settings
+    get_settings.cache_clear()
+    import importlib
+    import app.main as main
+    importlib.reload(main)
+    from fastapi.testclient import TestClient
+    with TestClient(main.app) as c:
+        h = {"X-API-Key": "k"}
+        assert c.put("/api/limits", json={"max_open_positions": 2}).status_code == 401
+        assert c.put("/api/limits", headers=h, json={"max_open_positions": 2}).json() == {"max_open_positions": 2}
+        assert main.engine.max_open_positions == 2
+        assert c.put("/api/limits", headers=h, json={"max_open_positions": 0}).status_code == 422
+    get_settings.cache_clear()
+
+
+def test_engine_close_reason_replaces_generic_expert(tmp_path):
+    from datetime import timedelta
+    broker = PaperBroker(spread_pips=0.0)
+    store = BotStore(tmp_path / "bots.json")
+    notes = FakeNotifier()
+    engine = TradingEngine(broker, store, Settings("paper", None, "", "", None, "", 1, tmp_path, 50, 5), notes)
+    info = broker.symbol_info("EURUSD")
+    bot = store.create(BotSettings(strategy="candle_chase", **create_strategy("candle_chase").bot_defaults))
+    rbot = __import__("app.models", fromlist=["resolve_stops"]).resolve_stops(bot, info.pip_value_per_lot)
+    engine.track_closures()                                       # snapshot
+    engine.open_trade(rbot, Side.BUY, info)
+    engine.track_closures()
+    [p] = broker.positions(magic=bot.magic)
+    p.open_time -= timedelta(minutes=2)
+    engine.manage_exits(rbot, info, create_strategy("candle_chase"))
+    engine.track_closures()
+    [t] = [t for t in broker.history(p.open_time - timedelta(minutes=1)) if t.position_id == p.ticket]
+    assert t.reason == "candle close"
+    assert any("CANDLE CLOSE" in m for m in notes.sent)
+    # survives a restart (kept in DATA_DIR), and a manual close of another trade is not relabelled
+    engine2 = TradingEngine(broker, store, Settings("paper", None, "", "", None, "", 1, tmp_path, 50, 5), notes)
+    assert engine2.close_reasons.get(p.ticket) == "candle close"
+    broker.market_order("EURUSD", Side.SELL, 0.1, None, None, 0)
+    [m] = broker.positions(magic=0)
+    broker.close_position(m)
+    assert next(t for t in broker.history(m.open_time - timedelta(minutes=1)) if t.position_id == m.ticket).reason == "manual"

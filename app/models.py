@@ -2,7 +2,7 @@ from dataclasses import dataclass, asdict
 from datetime import datetime
 from enum import Enum
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 TIMEFRAME_SECONDS = {
     "M1": 60, "M5": 300, "M15": 900, "M30": 1800,
@@ -104,12 +104,41 @@ class BotSettings(BaseModel):
     trail_pips: float | None = Field(15, gt=0, description="Trailing distance; empty = no trailing")
     trail_activation_pips: float = Field(10, ge=0, description="Profit needed before trailing starts")
     trail_step_pips: float = Field(1, ge=0, description="Min SL improvement per modification")
+    # --- stops in account currency instead of pips (stop_mode = "money") ---
+    stop_mode: str = Field("pips", pattern="^(pips|money)$",
+                           description="pips: SL/TP/trailing use the pip fields; money: they use the $ fields below")
+    sl_money: float = Field(5, gt=0, description="Loss at the stop loss, in account currency, at the bot's lot size")
+    tp_money: float | None = Field(None, gt=0, description="Profit at the take profit; empty = no TP")
+    trail_start_money: float | None = Field(None, gt=0, description="Profit that starts the trailing stop; empty = off")
+    trail_lock_money: float = Field(0, ge=0, description="Profit the SL locks when trailing starts")
+    trail_step_money: float = Field(0, ge=0, description="Each further profit step moves the SL by this much")
     max_positions: int = Field(1, ge=1, description="Max open positions of this bot at once (both directions)")
     close_on_opposite: bool = True
     # --- optional trade-management rules (any strategy) ---
     trade_hours: str | None = Field(None, description="Only open trades inside this UTC window, e.g. 07:00-20:00")
     max_hold_bars: int | None = Field(None, ge=1, description="Time stop: close a trade after this many candles")
     breakeven_r: float | None = Field(None, gt=0, description="Move SL to entry once profit >= this x initial risk")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _upgrade_legacy_money_params(cls, data):
+        """candle_chase first kept its $ stops in params (sl_usd, trail_*_usd). They are bot settings now:
+        move them out of params so bots and forms saved with the old version keep working."""
+        if not isinstance(data, dict) or not isinstance(data.get("params"), dict):
+            return data
+        legacy = {"sl_usd": "sl_money", "trail_start_usd": "trail_start_money",
+                  "trail_lock_usd": "trail_lock_money", "trail_step_usd": "trail_step_money"}
+        if not any(k in data["params"] for k in legacy):
+            return data
+        old_params = data["params"]
+        data = {**data, "params": {k: v for k, v in old_params.items() if k not in legacy}}
+        if data.get("stop_mode") != "money":          # the form's own $ fields win when already in $ mode
+            data["stop_mode"] = "money"
+            data["tp_money"] = None
+            for old, new in legacy.items():
+                if old in old_params:
+                    data[new] = old_params[old]
+        return data
 
     @field_validator("trade_hours")
     @classmethod
@@ -119,6 +148,33 @@ class BotSettings(BaseModel):
         from app.rules import parse_hours
         parse_hours(v)
         return v.strip()
+
+
+    @field_validator("trail_lock_money")
+    @classmethod
+    def _check_lock(cls, v, info):
+        start = info.data.get("trail_start_money")
+        if start and v >= start:
+            raise ValueError("Trail lock $ must be less than Trail start $")
+        return v
+
+
+def resolve_stops(s: BotSettings, pip_value_per_lot: float, lots: float | None = None) -> BotSettings:
+    """Copy of the settings with the pip fields worked out from the $ fields when stop_mode is "money"
+    (at `lots`, default the bot's lots). Everything downstream (orders, trailing, backtests, charts) then uses pips.
+    Trailing maps exactly: start $ -> activation, start - lock $ -> trailing distance, step $ -> step."""
+    if s.stop_mode != "money":
+        return s
+    per_pip = pip_value_per_lot * (lots if lots is not None else s.lots)
+    if per_pip <= 0:
+        raise ValueError(f"No pip value for {s.symbol}: can't convert $ stops to pips")
+    p = lambda m: round(m / per_pip, 2)  # noqa: E731
+    start = s.trail_start_money
+    return s.model_copy(update={
+        "sl_pips": p(s.sl_money), "tp_pips": p(s.tp_money) if s.tp_money else None,
+        "trail_pips": p(start - s.trail_lock_money) if start else None,
+        "trail_activation_pips": p(start) if start else 0, "trail_step_pips": p(s.trail_step_money) if start else 0,
+        "risk_percent": None})        # the $ stop already fixes the risk per trade
 
 
 class BotConfig(BotSettings):

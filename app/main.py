@@ -22,7 +22,7 @@ from app.brokers import create_broker
 from app.config import get_settings
 from app.engine import TradingEngine
 from app.history import build_history
-from app.models import TIMEFRAME_SECONDS, BotConfig, BotSettings
+from app.models import TIMEFRAME_SECONDS, BotConfig, BotSettings, resolve_stops
 from app.notifier import TelegramNotifier, esc
 from app.storage import BotStore
 from app.app_settings import AppSettings
@@ -236,7 +236,7 @@ def status():
             "start_of_day_equity": engine.guard.start_equity,
             "telegram": notifier.enabled,
             "limits": {"max_daily_loss_pct": settings.max_daily_loss_pct,
-                       "max_open_positions": settings.max_open_positions}}
+                       "max_open_positions": engine.max_open_positions}}
 
 
 @app.get("/api/events", dependencies=[api])
@@ -351,6 +351,8 @@ def position_chart(ticket: int, timeframe: str | None = None, bars: int = 300):
     since_entry = int((datetime.now(timezone.utc) - p.open_time) / tf_delta) + 60
     n = max(50, min(max(bars, since_entry), 5000))
     info = broker.symbol_info(p.symbol)
+    if bot is not None and info.pip_value_per_lot > 0:
+        bot = resolve_stops(bot, info.pip_value_per_lot)   # $ stops -> pips for the SL / trailing estimates
     df = broker.get_bars(p.symbol, tf, n + (strat.min_bars if strat else 0) + 50)
     if df.empty:
         raise HTTPException(400, "No price history")
@@ -451,6 +453,8 @@ def closed_trade_chart(position_id: int, close_time: str | None = None, timefram
         except Exception:
             strat = None
     info = broker.symbol_info(t.symbol)
+    if bot is not None and info.pip_value_per_lot > 0:
+        bot = resolve_stops(bot, info.pip_value_per_lot)   # $ stops -> pips for the SL / trailing estimates
     warm = (strat.min_bars if strat else 0) + 50
     start = pd.Timestamp(t.open_time) - tf_delta * (80 + warm)
     end = min(pd.Timestamp(t.close_time) + tf_delta * 40, pd.Timestamp.now(tz="UTC"))
@@ -648,7 +652,7 @@ def quote(symbol: str):
             "volume_max": info.volume_max, "volume_step": info.volume_step,
             "stops_level_pips": round(info.stops_level_points * info.point / info.pip, 1),
             "equity": acct["equity"], "currency": acct.get("currency", ""),
-            "poll_seconds": settings.poll_seconds, "max_open_positions": settings.max_open_positions,
+            "poll_seconds": settings.poll_seconds, "max_open_positions": engine.max_open_positions,
             "max_daily_loss_pct": settings.max_daily_loss_pct}
 
 
@@ -980,6 +984,19 @@ def chat(req: ChatRequest):
 
 
 # ---------- backtest ----------
+class LimitsReq(BaseModel):
+    max_open_positions: int = Field(ge=1, le=500)
+
+
+@app.put("/api/limits", dependencies=[api])
+def set_limits(req: LimitsReq):
+    """Account-wide limits, set by the admin from the gateway's Admin page (members can't reach this path)."""
+    with engine._lock:
+        engine.max_open_positions = req.max_open_positions
+    engine._event("info", f"Max open positions for this account set to {req.max_open_positions}")
+    return {"max_open_positions": engine.max_open_positions}
+
+
 class BacktestRequest(BaseModel):
     strategy: str = "sma_cross"
     params: dict = Field(default_factory=dict)
@@ -1000,6 +1017,12 @@ class BacktestRequest(BaseModel):
     trade_hours: str | None = None
     max_hold_bars: int | None = Field(None, ge=1)
     breakeven_r: float | None = Field(None, gt=0)
+    stop_mode: str = Field("pips", pattern="^(pips|money)$")
+    sl_money: float = Field(5, gt=0)
+    tp_money: float | None = Field(None, gt=0)
+    trail_start_money: float | None = Field(None, gt=0)
+    trail_lock_money: float = Field(0, ge=0)
+    trail_step_money: float = Field(0, ge=0)
 
 
 @app.post("/api/backtest", dependencies=[api])
@@ -1032,7 +1055,10 @@ def backtest(req: BacktestRequest):
                          spread_pips=spread, commission_pips=req.commission_pips, pip=info.pip,
                          pip_value_per_lot=info.pip_value_per_lot or 10.0, lots=req.lots,
                          close_on_opposite=req.close_on_opposite, trade_hours=req.trade_hours or None,
-                         max_hold_bars=req.max_hold_bars, breakeven_r=req.breakeven_r)
+                         max_hold_bars=req.max_hold_bars, breakeven_r=req.breakeven_r,
+                         stop_mode=req.stop_mode, sl_money=req.sl_money, tp_money=req.tp_money,
+                         trail_start_money=req.trail_start_money, trail_lock_money=req.trail_lock_money,
+                         trail_step_money=req.trail_step_money)
     try:
         result = run_backtest(df, strat, cfg)
     except ValueError as e:  # e.g. bad trade_hours

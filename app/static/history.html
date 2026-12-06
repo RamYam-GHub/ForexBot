@@ -24,7 +24,7 @@
   <h1><span class="logo">₣</span>Forex Bot <span class="crumb">/ Trade history</span></h1>
   <span style="flex:1"></span>
 </header>
-<script src="/static/shell.js?v=21"></script>
+<script src="/static/shell.js?v=22"></script>
 <main>
   <section id="sec-filters">
     <div class="filters">
@@ -156,7 +156,7 @@ function renderTrades() {
     el("td", {}, t.symbol), el("td", { class: t.side === "buy" ? "pos" : "neg" }, t.side.toUpperCase()),
     el("td", { class: "num" }, t.volume), el("td", { class: "num" }, t.open_price.toFixed(5).replace(/.?0+$/, "")),
     el("td", { class: "num" }, t.close_price.toFixed(5).replace(/.?0+$/, "")),
-    el("td", {}, el("span", { class: "badge " + t.reason }, t.reason)),
+    el("td", {}, el("span", { class: "badge " + t.reason.replace(/\s+/g, "-") }, t.reason)),
     el("td", { class: "num", "data-sort": t.duration_min }, fmtDur(t.duration_min)), el("td", { class: "num " + cls(t.pips) }, t.pips),
     el("td", { class: "num" }, money(t.commission + t.swap)),
     el("td", { class: "num " + cls(t.profit) }, signed(t.profit)), el("td", { class: "num muted" }, t.position_id))));
@@ -189,7 +189,7 @@ $("#csv").onclick = () => {
 loadBots().then(load);
 </script>
 <link rel="stylesheet" href="/static/position_chart.css?v=17">
-<script src="/static/position_chart.js?v=20"></script>
+<script src="/static/position_chart.js?v=21"></script>
 <script src="/static/datatable.js?v=14"></script>
 <script src="/static/symbols.js?v=14"></script>
 <script src="/static/assistant.js?v=2"></script>

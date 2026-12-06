@@ -65,4 +65,5 @@ tr.g-hl td { background: #ddf4ff; }
 .tp-fact { display: flex; flex-direction: column; border-left: 3px solid var(--line); padding: 2px 8px; }
 .tp-fact span { font-size: 11px; color: var(--muted); }
 .tp-fact b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.tp-note { background: #ddf4ff; color: #0a3069; border-radius: var(--radius); padding: 6px 8px; font-size: 12px; }
 .tp-warn { background: #fff8c5; color: #7d4e00; border-radius: var(--radius); padding: 6px 8px; font-size: 12px; }

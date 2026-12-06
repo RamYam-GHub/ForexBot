@@ -28,7 +28,7 @@
   <h1><span class="logo">₣</span>Forex Bot <span class="crumb">/ Admin</span></h1>
   <span style="flex:1"></span>
 </header>
-<script src="/static/shell.js?v=21"></script>
+<script src="/static/shell.js?v=22"></script>
 <main>
   <section id="sec-overview">
     <h2>Overview <span class="muted" style="font-weight:400;font-size:13px"><span class="live-dot"></span>live, every 3 s</span></h2>
@@ -36,6 +36,21 @@
     <ul class="warn-list" id="warnings"></ul>
     <h3 style="margin-top:16px">Trading services <span class="hint">one per active member · RAM = Python worker + its MT5 terminal</span></h3>
     <div class="scroll"><table id="svcTable"></table></div>
+  </section>
+
+  <section id="sec-limits">
+    <h2>Trading limits</h2>
+    <form id="limitForm" class="toolbar">
+      <label>Max open positions per account
+        <input id="limitDefault" type="number" min="1" max="500" step="1" required style="width:90px"
+          title="Most positions all bots of one account may have open together. New signals beyond it are skipped."></label>
+      <button class="primary sm" type="submit">Save</button>
+      <button class="sm" type="button" id="limitReset">Use .env value</button>
+      <span id="limitMsg" class="muted"></span>
+    </form>
+    <p class="hint" style="margin:0 0 8px">Applies to every account at once, including running bots (no restart). Open trades are never closed
+      by this limit: it only stops new ones. A member can have their own value (member → Profile → Trading limits).</p>
+    <div class="scroll"><table id="limitTable"></table></div>
   </section>
 
   <section id="sec-approvals">
@@ -100,7 +115,7 @@
   </form>
 </dialog>
 
-<script src="/static/common.js?v=15"></script>
-<script src="/static/admin.js?v=2"></script>
+<script src="/static/common.js?v=16"></script>
+<script src="/static/admin.js?v=5"></script>
 </body>
 </html>

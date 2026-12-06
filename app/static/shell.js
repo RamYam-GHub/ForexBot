@@ -66,7 +66,7 @@
   }
   if (ME && ME.role === "admin" && ME.status === "active")
     PAGES.push({ href: "/admin", label: "Admin", icon: "graph", sections: [
-      ["sec-overview", "Overview", "pulse"], ["sec-approvals", "Approvals", "filter"], ["sec-members", "Members", "bots"],
+      ["sec-overview", "Overview", "pulse"], ["sec-limits", "Trading limits", "settings"], ["sec-approvals", "Approvals", "filter"], ["sec-members", "Members", "bots"],
       ["sec-reports", "Reports", "graph"], ["sec-audit", "Audit log", "log"]] });
   const path = location.pathname.replace(/\/+$/, "") || "/";
   const narrow = () => window.matchMedia("(max-width: 900px)").matches;

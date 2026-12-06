@@ -158,6 +158,28 @@
     ({ profile: tabProfile, accounts: tabAccounts, bots: tabBots, orders: tabOrders, pl: tabPL, activity: tabActivity })[mdTab](body);
   }
 
+  function limitBox(u) {
+    const L = md.limits || {};
+    const inp = el("input", { type: "number", min: "1", max: "500", step: "1", style: "width:90px",
+                              placeholder: `default (${LIM?.default ?? L.max_open_positions})` });
+    inp.value = L.override ?? "";
+    const save = async n => {
+      try {
+        const r = await api(`/admin/users/${u.id}/limits`, { method: "PUT", body: JSON.stringify({ max_open_positions: n }) });
+        notify({ type: r.error ? "error" : "success", title: "Trading limit saved",
+                 message: `${u.name}: max ${r.max_open_positions} open positions` + (r.error ? ` (applies after their service restarts: ${r.error})` : "") });
+        openMember(u.id, "profile"); loadLimits();
+      } catch (e) { fail("Not saved", e); }
+    };
+    return el("div", {}, el("h3", {}, "Trading limits"),
+      el("div", { class: "row" },
+        el("label", { class: "row", style: "gap:8px" }, "Max open positions", inp),
+        el("button", { class: "sm primary", onclick: () => save(inp.value ? +inp.value : null) }, "Save"),
+        L.override ? el("button", { class: "sm", onclick: () => save(null) }, "Use default") : "",
+        el("span", { class: "hint" }, L.override ? `Own limit: ${L.override} (default for everyone else: ${LIM?.default ?? "–"})`
+                                                 : `Uses the default: ${L.max_open_positions}`)));
+  }
+
   function tabProfile(body) {
     const u = md.user;
     const form = el("form", { class: "form-grid" },
@@ -195,6 +217,7 @@
           u.photo_url ? el("button", { class: "sm", onclick: async () => {
             try { await api(`/admin/users/${u.id}/photo`, { method: "DELETE" }); openMember(u.id); loadUsers(); } catch (e) { fail("Not removed", e); } } }, "Remove") : "")),
         el("div", { style: "flex:1;min-width:280px" }, form)),
+      limitBox(u),
       el("h3", {}, "Account actions"),
       el("div", { class: "row" }, statusBtn,
         el("button", { onclick: async () => {
@@ -230,11 +253,11 @@
     try { bots = await api(`/admin/users/${md.user.id}/bots`); } catch (e) { body.replaceChildren(el("p", { class: "neg" }, e.message)); return; }
     const checks = [];
     const t = el("table");
-    table(t, ["", "Bot", "Strategy", "Symbol / TF", "Size", "SL / TP / trail (pips)", "Rules", "Parameters", "Status"],
+    table(t, ["", "Bot", "Strategy", "Symbol / TF", "Size", "SL / TP / trail", "Rules", "Parameters", "Status"],
       bots.map(b => { const c = el("input", { type: "checkbox", value: b.id }); checks.push(c);
         return el("tr", {}, el("td", {}, c), el("td", {}, el("b", {}, b.name)), el("td", {}, b.strategy),
           el("td", {}, `${b.symbol} ${b.timeframe}`), el("td", {}, b.risk_percent ? `${b.risk_percent}% risk` : `${b.lots} lot`),
-          el("td", {}, `${b.sl_pips} / ${b.tp_pips ?? "–"} / ${b.trail_pips ?? "–"}`),
+          el("td", {}, stopsText(b)),
           el("td", { class: "hint" }, [b.trade_hours && `hours ${b.trade_hours}`, b.max_hold_bars && `time stop ${b.max_hold_bars}`,
                                        b.breakeven_r && `BE at ${b.breakeven_r}R`, `max ${b.max_positions} pos`].filter(Boolean).join(" · ")),
           el("td", { class: "params" }, JSON.stringify(b.params)),
@@ -366,7 +389,33 @@
       el("td", {}, a.detail), el("td", {}, a.ip || ""))));
   }
 
-  overview(); loadUsers(); reports(); audit();
+  // ---------------------------------------------------------------- trading limits
+  let LIM = null;
+  async function loadLimits() {
+    try { LIM = await api("/admin/limits"); } catch (e) { $("#limitMsg").textContent = e.message; return; }
+    if (document.activeElement !== $("#limitDefault")) $("#limitDefault").value = LIM.default;
+    $("#limitMsg").textContent = LIM.default_from === ".env" ? `from .env (MAX_OPEN_POSITIONS=${LIM.env_default})` : "set here";
+    $("#limitReset").hidden = LIM.default_from === ".env";
+    const own = Object.entries(LIM.members);
+    table($("#limitTable"), ["Member with their own limit", "Max open positions", ""],
+      own.map(([uid, n]) => el("tr", {}, el("td", {}, users.find(u => String(u.id) === uid)?.name || `#${uid}`),
+        el("td", { class: "num" }, n),
+        el("td", {}, el("button", { class: "sm", onclick: () => openMember(+uid, "profile") }, "Change")))));
+    if (!own.length) $("#limitTable").append(el("tr", {}, el("td", { colspan: 3, class: "muted empty" }, "Every member uses the value above")));
+  }
+  async function saveDefault(n) {
+    try {
+      const r = await api("/admin/limits", { method: "PUT", body: JSON.stringify({ max_open_positions: n }) });
+      const bad = Object.keys(r.errors || {}).length;
+      notify({ type: bad ? "error" : "success", title: "Max open positions saved",
+               message: `Every account: ${r.default}` + (bad ? ` · ${bad} running service(s) could not be updated now; they use it after their next restart.` : " · applied to running bots.") });
+      loadLimits();
+    } catch (e) { fail("Not saved", e); }
+  }
+  $("#limitForm").onsubmit = e => { e.preventDefault(); saveDefault(+$("#limitDefault").value); };
+  $("#limitReset").onclick = () => saveDefault(null);
+
+  overview(); loadLimits(); loadUsers().then(loadLimits); reports(); audit();
   setInterval(overview, 3000);
   setInterval(loadUsers, 15000);
   setInterval(audit, 30000);

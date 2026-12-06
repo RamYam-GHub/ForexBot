@@ -23,7 +23,7 @@ import pandas as pd
 from app.backtest import BacktestConfig, run_backtest
 from app.ideas import RESEARCH_LOG, REFS, get_idea, ideas_for
 from app.indicators import true_range
-from app.models import TIMEFRAME_SECONDS, BotConfig, BotSettings
+from app.models import TIMEFRAME_SECONDS, BotConfig, BotSettings, resolve_stops
 from app.strategies import create_strategy, list_strategies
 
 log = logging.getLogger("advisor")
@@ -245,6 +245,8 @@ class Advisor:
         """Backtest bot settings `s` (dict) on recent broker history with the live spread."""
         strat = create_strategy(s["strategy"], s.get("params") or {})
         info = self.broker.symbol_info(s["symbol"])
+        if s.get("stop_mode") == "money" and info.pip_value_per_lot > 0:   # $ stops -> pips at the bot's lots
+            s = {**s, **resolve_stops(BotSettings.model_validate(s), info.pip_value_per_lot).model_dump()}
         n = bars or STUDY_BARS[s["timeframe"]]
         df = self.bars(s["symbol"], s["timeframe"], max(n, strat.min_bars + 50))
         tick = self.broker.get_tick(s["symbol"])
@@ -377,6 +379,8 @@ class Advisor:
         if len(trades) < 3:
             return out
         info = self.broker.symbol_info(bot.symbol)
+        if info.pip_value_per_lot > 0:
+            bot = resolve_stops(bot, info.pip_value_per_lot)
         tf = timedelta(seconds=TIMEFRAME_SECONDS[bot.timeframe])
         pips = np.array([(1 if t.side.value == "buy" else -1) * (t.close_price - t.open_price) / info.pip for t in trades])
         profit = sum(t.profit for t in trades)
@@ -444,6 +448,8 @@ class Advisor:
         if not skips:
             return []
         info = self.broker.symbol_info(bot.symbol)
+        if info.pip_value_per_lot > 0:
+            bot = resolve_stops(bot, info.pip_value_per_lot)
         df = self.bars(bot.symbol, bot.timeframe, STUDY_BARS[bot.timeframe])
         by = {}
         for s in skips:
@@ -474,7 +480,7 @@ class Advisor:
             elif code == "global_max":
                 out.append({"code": code, "severity": "info",
                             "title": f"{bot.name}: {len(items)} signals blocked by the global position limit",
-                            "detail": f"MAX_OPEN_POSITIONS={self.settings.max_open_positions} in .env was reached. Raise it only if "
+                            "detail": f"The account-wide limit of {getattr(self.engine, 'max_open_positions', self.settings.max_open_positions)} open positions (Admin page) was reached. Raise it only if "
                                       "your account can carry the extra exposure.",
                             "evidence": [ev], "metrics": {"missed_pips": total}, "refs": [],
                             "action": {"bot_id": bot.id, "ideas": [], "changes": {}}})

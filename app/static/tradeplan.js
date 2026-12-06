@@ -86,6 +86,8 @@
     const st = (typeof strategies !== "undefined" ? strategies : []).find(s => s.name === d.strategy);
     const q = await quote((d.symbol || "").trim());
     if (!q) { chart.replaceChildren(); facts.replaceChildren(); return; }
+    const inMoney = d.stop_mode === "money";
+    d = pipStops(d, q);                      // $ stops -> pips at the bot's lots, then the same preview as pips
     const buy = side === "buy", S = simulate(d, q, buy), dg = q.digits, pip = q.pip;
     const px = v => v.toFixed(dg), P = v => (v / pip).toFixed(1);
     const lots = lotsFor(d, q, S.slD / pip), perPip = lots * (q.pip_value_per_lot || 10), cur = q.currency || "";
@@ -146,7 +148,10 @@
     const rr = S.tpD ? (S.tpD / S.slD).toFixed(2) : null;
     const li = (k, v, cls = "") => el("div", { class: "tp-fact" }, el("span", {}, k), el("b", { class: cls }, v));
     facts.replaceChildren(
-      st?.money_stops ? el("div", { class: "tp-warn" }, `${st.name} sets its stop loss ($${st.money_stops.sl}) and trailing (from +$${st.money_stops.trail_start}, lock $${st.money_stops.trail_lock}, step $${st.money_stops.trail_step}) in dollars from its params${st.exit_at_bar_close ? " and closes every trade at the candle close" : ""}. The pip values below are not used for its trades.`) : "",
+      inMoney ? el("div", { class: "tp-note" }, `Stops in dollars at ${d.lots} lot (${money(perPip)} ${cur} per pip): SL $${d.sl_money} = ${d.sl_pips} pips` +
+        (d.tp_money ? `, TP $${d.tp_money} = ${d.tp_pips} pips` : ", no TP") +
+        (d.trail_start_money ? `, trailing starts at +$${d.trail_start_money} (${d.trail_activation_pips} pips), locks $${d.trail_lock_money || 0}, then moves $${d.trail_step_money || 0} (${d.trail_step_pips} pips) at a time.` : ", no trailing.")) : "",
+      st?.exit_at_bar_close ? el("div", { class: "tp-warn" }, `${st.name} closes every trade at the close of the candle it opened in, so most trades end before reaching the SL, TP or trailing levels shown here.`) : "",
       st?.sets_own_stops ? el("div", { class: "tp-warn" }, `${st.name} sets its own SL/TP from price levels, so these pip values are not used for its trades. The picture shows the trailing / break-even rules only.`) : "",
       li("Risk at SL", `−${P(S.slD)} pips · −${money(S.slD / pip * perPip)} ${cur}`, "neg"),
       li("Target", S.tpD ? `+${P(S.tpD)} pips · +${money(S.tpD / pip * perPip)} ${cur}` : "none (exits by SL / trailing / opposite signal)", S.tpD ? "pos" : ""),
