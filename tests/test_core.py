@@ -693,3 +693,22 @@ def test_engine_close_reason_replaces_generic_expert(tmp_path):
     [m] = broker.positions(magic=0)
     broker.close_position(m)
     assert next(t for t in broker.history(m.open_time - timedelta(minutes=1)) if t.position_id == m.ticket).reason == "manual"
+
+
+def test_engine_wakes_right_after_candle_close(tmp_path):
+    broker = PaperBroker()
+    store = BotStore(tmp_path / "bots.json")
+    from dataclasses import replace
+    settings = replace(Settings("paper", None, "", "", None, "", 1, tmp_path, 50, 5), poll_seconds=5)
+    engine = TradingEngine(broker, store, settings, FakeNotifier())
+    assert engine.next_wait(1_000_020.0) == 5                      # no running bots: regular poll
+    m1 = store.set_enabled(store.create(BotSettings(strategy="candle_chase", timeframe="M1")).id, True)
+    t = 60 * 100_000                                                 # a minute boundary
+    engine._last_bar[m1.id] = pd.Timestamp(t - 60, unit="s", tz="UTC")   # has seen the candle closing at t
+    assert engine.next_wait(t + 57.0) == pytest.approx(3.15)        # wakes 0.15 s after the next close, not 5 s
+    assert engine.next_wait(t + 20.0) == 5                          # mid-candle: regular poll
+    # just after the next close, new candle not in yet -> fast re-checks; once seen -> back to normal
+    assert engine.next_wait(t + 60.2) == 0.5
+    engine._last_bar[m1.id] = pd.Timestamp(t, unit="s", tz="UTC")
+    assert engine.next_wait(t + 60.4) == 5
+    assert engine.next_wait(t + 66.5) == 5                          # gave up fast checks after the window

@@ -3,6 +3,7 @@ places orders with SL/TP, and manages trailing stops on every poll."""
 import json
 import logging
 import threading
+import time
 from collections import deque
 from datetime import datetime, timedelta, timezone
 
@@ -21,6 +22,12 @@ from app.rules import breakeven_sl, in_hours, parse_hours
 from app.trailing import compute_trailing_sl
 
 log = logging.getLogger("engine")
+
+# Candle timing: wake up just after each candle closes instead of on the next regular poll, then re-check quickly
+# until the broker has the new candle (it appears with the first tick of the next candle).
+BAR_WAKE_DELAY = 0.15     # seconds after the candle boundary
+FAST_POLL = 0.5           # seconds between checks while a bot is still waiting for its new candle
+FAST_WINDOW = 6.0         # ... for at most this long after the boundary
 
 
 class TradingEngine:
@@ -79,7 +86,31 @@ class TradingEngine:
             except Exception as e:  # never let the loop die
                 log.exception("engine tick failed")
                 self._event("error", f"Tick failed: {e}")
-            self._stop.wait(self.settings.poll_seconds)
+            try:
+                wait = self.next_wait()
+            except Exception:  # noqa: BLE001
+                wait = self.settings.poll_seconds
+            self._stop.wait(wait)
+
+    def next_wait(self, now: float | None = None) -> float:
+        """Seconds until the next tick: the regular poll, or sooner when a running bot's candle is about to close
+        (or has just closed and its new candle isn't in yet), so orders go out right at the candle open."""
+        now = time.time() if now is None else now
+        poll = self.settings.poll_seconds
+        running = [b for b in self.store.list() if b.enabled]
+        if not running:
+            return poll
+        wait = poll
+        for b in running:
+            secs = TIMEFRAME_SECONDS[b.timeframe]
+            since = now % secs                                   # seconds into the current candle
+            last = self._last_bar.get(b.id)
+            closed_open = (now - since) - secs                   # open time of the candle that just closed
+            if since < FAST_WINDOW and last is not None and last.timestamp() < closed_open:
+                wait = min(wait, FAST_POLL)                      # new candle not seen yet: check again soon
+            else:
+                wait = min(wait, secs - since + BAR_WAKE_DELAY)  # wake right after the next candle closes
+        return max(0.05, wait)
 
     def _event(self, level: str, msg: str, bot: BotConfig | None = None) -> None:
         e = {"time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
