@@ -47,3 +47,6 @@ tr.dt-grouprow:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .dt-gsum { margin-right: 14px; color: var(--muted); font-size: 12px; }
 .dt-gsum b { color: var(--text); font-variant-numeric: tabular-nums; }
 .dt-gsum b.pos { color: var(--green); } .dt-gsum b.neg { color: var(--red); }
+tr.dt-total td { background: #f6f8fa; border-top: 2px solid var(--line); font-variant-numeric: tabular-nums; position: sticky; bottom: 0; }
+tr.dt-total td.num { text-align: right; }
+tr.dt-total .dt-tcount { color: var(--muted); font-size: 12px; font-weight: 400; }

@@ -25,7 +25,7 @@
   .empty { padding:18px; text-align:center; }
   td.actions { text-align:right; }
 </style>
-<link rel="stylesheet" href="/static/datatable.css?v=14">
+<link rel="stylesheet" href="/static/datatable.css?v=15">
 <link rel="stylesheet" href="/static/assistant.css?v=1">
 </head>
 <body>
@@ -54,7 +54,7 @@
       <button type="button" id="bulkClear" class="sm">Clear selection</button>
       <span id="bulkMsg" class="muted"></span>
     </div>
-    <div class="scroll"><table id="bots" data-dt="bots" data-page-size="10"></table></div>
+    <div class="scroll"><table id="bots" data-dt="bots" data-page-size="10" data-dt-sum="Open"></table></div>
   </section>
 
   <section id="sec-positions">
@@ -205,7 +205,7 @@ setInterval(refresh, 3000);
 </script>
 <link rel="stylesheet" href="/static/position_chart.css?v=17">
 <script src="/static/position_chart.js?v=21"></script>
-<script src="/static/datatable.js?v=14"></script>
+<script src="/static/datatable.js?v=16"></script>
 <script src="/static/assistant.js?v=2"></script>
 </body>
 </html>

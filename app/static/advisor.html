@@ -19,7 +19,7 @@
   #skips td { font-size:12.5px; }
   .empty { padding:16px; text-align:center; color:var(--muted); }
 </style>
-<link rel="stylesheet" href="/static/datatable.css?v=14">
+<link rel="stylesheet" href="/static/datatable.css?v=15">
 <link rel="stylesheet" href="/static/assistant.css?v=1">
 </head>
 <body>
@@ -133,7 +133,7 @@ if (q.get("strategy")) { $("#fStatus").value = ""; }
 load().then(() => { if (q.get("strategy")) { $("#fStrategy").value = q.get("strategy"); render(); } });
 setInterval(() => { if (!st?.running) load(); }, 60000);
 </script>
-<script src="/static/datatable.js?v=14"></script>
+<script src="/static/datatable.js?v=16"></script>
 <script src="/static/assistant.js?v=2"></script>
 </body>
 </html>

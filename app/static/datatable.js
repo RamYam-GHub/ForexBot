@@ -9,6 +9,8 @@
  * Sort values: a cell's data-sort attribute if present, else a number, else a date, else text.
  * Group by: pick a column to group rows under collapsible headers with counts and totals of the columns
  * listed in the table's data-dt-sum attribute (e.g. data-dt-sum="Lots,Profit"); data-dt-group sets a default.
+ * Totals: a "Total" row at the bottom counts the rows that match the filters (all pages, not just the one shown)
+ * and adds up the data-dt-sum columns over them.
  * The Filter button shows/hides the filter row. The Columns button hides/shows columns (it turns
  * yellow when the table is wider than the screen).
  */
@@ -57,6 +59,15 @@
       return { ">": n > x, "<": n < x, ">=": n >= x, "<=": n <= x, "=": n === x }[m[1]];
     }
     return text.toLowerCase().includes(f.toLowerCase());
+  }
+
+  const signed = l => /profit|p\/l|pips|net|comm|swap/i.test(l);
+  /** Sum of column i over rows, formatted like its cells (decimals, thousands separators, +/− for P&L columns). */
+  function sumCell(rows, i, label) {
+    const v = rows.reduce((a, r) => a + (num(r.children[i]?.textContent) || 0), 0);
+    const dec = Math.min(5, Math.max(0, ...rows.map(r => ((r.children[i]?.textContent || "").split(".")[1] || "").replace(/\D/g, "").length)));
+    const txt = v.toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec });
+    return { v, text: (v > 0 && signed(label) ? "+" : "") + txt, cls: signed(label) ? (v > 0 ? "pos" : v < 0 ? "neg" : "") : "" };
   }
 
   function enhance(table) {
@@ -151,8 +162,9 @@
       const blank = ths.map(th => !th.textContent.replace(/[▴▾↕]/g, "").trim());   // action columns: no sort / filter
       const headRow = ths[0].parentElement;
       // data rows: skip the header, our filter row, and placeholder rows ("No open positions" with colspan)
-      table.querySelectorAll("tr.dt-grouprow").forEach(r => r.remove());
-      let data = rows.filter(r => r !== headRow && !r.classList.contains("dt-filters") && !r.classList.contains("dt-grouprow"));
+      table.querySelectorAll("tr.dt-grouprow, tr.dt-total").forEach(r => r.remove());
+      let data = rows.filter(r => r !== headRow && !r.classList.contains("dt-filters") && !r.classList.contains("dt-grouprow")
+                                  && !r.classList.contains("dt-total") && !r.classList.contains("dt-none"));
       const placeholders = data.filter(r => r.children.length === 1 && Number(r.children[0].colSpan) > 1);
       data = data.filter(r => !placeholders.includes(r));
       data.forEach((r, i) => { if (r.dataset.dtIdx === undefined) r.dataset.dtIdx = i; });
@@ -228,10 +240,8 @@
         for (const [k, rs] of [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
           const closed = S.collapsed.has(k);
           const totals = sumIdx.map(([l, i]) => {
-            const v = rs.reduce((a, r) => a + (num(r.children[i]?.textContent) || 0), 0);
-            const dec = Math.max(...rs.map(r => ((r.children[i]?.textContent || "").split(".")[1] || "").replace(/\D/g, "").length), 0);
-            return h("span", { class: "dt-gsum" }, l + " ", h("b", { class: /profit|p\/l|pips/i.test(l) ? (v > 0 ? "pos" : v < 0 ? "neg" : "") : "" },
-              (v > 0 && /profit|p\/l|pips/i.test(l) ? "+" : "") + v.toFixed(Math.min(dec, 5))));
+            const t = sumCell(rs, i, l);
+            return h("span", { class: "dt-gsum" }, l + " ", h("b", { class: t.cls }, t.text));
           });
           const hdr = h("tr", { class: "dt-grouprow" + (closed ? " closed" : ""), tabindex: "0", role: "button", "aria-expanded": String(!closed),
                                 onclick: () => { closed ? S.collapsed.delete(k) : S.collapsed.add(k); save(); apply(); },
@@ -274,7 +284,22 @@
       finish(ths, labels, blank, data, view, q, active, pages, from, size, false);
     }
 
+    function totalRow(ths, labels, blank, data, view) {
+      if (!data.length || !view.length) return;
+      const first = blank.findIndex(b => !b);
+      const cells = ths.map((th, i) => {
+        if (i === first) return h("td", {}, h("b", {}, "Total"), h("span", { class: "dt-tcount" }, ` ${view.length} ${view.length === 1 ? "row" : "rows"}`));
+        if (!sums.includes(labels[i])) return h("td", {});
+        const t = sumCell(view, i, labels[i]);
+        return h("td", { class: "num" }, h("b", { class: t.cls }, t.text));
+      });
+      const tr = h("tr", { class: "dt-total", title: view.length === data.length ? "Totals of all rows"
+                                                                          : "Totals of the rows that match the filters (all pages)" }, ...cells);
+      (ths[0].parentElement.parentElement === table ? table : ths[0].parentElement.parentElement).append(tr);
+    }
+
     function finish(ths, labels, blank, data, view, q, active, pages, from, size, grouped) {
+      totalRow(ths, labels, blank, data, view);
       // hidden columns
       const hid = labels.map(l => S.hidden.has(l));
       for (const r of table.querySelectorAll("tr")) {

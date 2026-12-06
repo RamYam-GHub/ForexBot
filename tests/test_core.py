@@ -557,7 +557,7 @@ def test_candle_chase_signals_and_metadata():
     assert list(s.generate_signals(df)) == [1, -1, 0, -1]          # bullish, bearish, doji, bearish
     meta = next(x for x in list_strategies() if x["name"] == "candle_chase")
     d = meta["bot_defaults"]
-    assert meta["timeframes"] == ["M1"] and meta["exit_at_bar_close"]
+    assert meta["timeframes"] == ["M1", "M5", "M15"] and meta["exit_at_bar_close"]
     assert (d["lots"], d["stop_mode"], d["sl_money"], d["trail_start_money"], d["trail_lock_money"],
             d["trail_step_money"]) == (0.1, "money", 5, 7, 5, 2)
     BotSettings(strategy="candle_chase", **d)                        # the defaults are valid bot settings

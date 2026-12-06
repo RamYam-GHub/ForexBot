@@ -35,7 +35,7 @@
   .edit-banner { background:var(--accent-subtle); border:1px solid #54aeff66; border-radius:var(--radius); padding:6px 12px; margin-bottom:12px; font-size:13px; }
   form[data-stops="money"] .stop-pips, form:not([data-stops="money"]) .stop-money { display: none; }
 </style>
-<link rel="stylesheet" href="/static/datatable.css?v=14">
+<link rel="stylesheet" href="/static/datatable.css?v=15">
 <link rel="stylesheet" href="/static/assistant.css?v=1">
 </head>
 <body>
@@ -154,7 +154,7 @@
     </form>
     <div id="btStats" class="grid" style="margin-top:14px"></div>
     <svg id="btChart" viewBox="0 0 800 180" style="width:100%;height:180px;margin-top:10px" role="img" aria-label="Equity curve"></svg>
-    <div class="scroll"><table id="btTrades" data-dt="bt-trades" data-page-size="25"></table></div>
+    <div class="scroll"><table id="btTrades" data-dt="bt-trades" data-page-size="25" data-dt-sum="Pips,Profit"></table></div>
   </section>
 </main>
 
@@ -532,7 +532,7 @@ if (!LIMITED) document.write('<script src="/static/strategy_guide.js?v=14"><\/sc
 </script>
 <script src="/static/tradeplan.js?v=19"></script>
 <script>init();</script>
-<script src="/static/datatable.js?v=14"></script>
+<script src="/static/datatable.js?v=16"></script>
 <script src="/static/symbols.js?v=14"></script>
 <script src="/static/assistant.js?v=2"></script>
 </body>

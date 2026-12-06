@@ -8,12 +8,12 @@ from app.strategies.base import Strategy, register
 class CandleChase(Strategy):
     """One trade per candle in the direction of the candle that just closed."""
     name = "candle_chase"
-    description = ("1-minute candle chase: as each candle closes, open a trade in its direction (bullish = BUY, "
+    description = ("Candle chase (M1, M5 or M15): as each candle closes, open a trade in its direction (bullish = BUY, "
                    "bearish = SELL) and close it at the next candle close. Picking it sets the stops in dollars.")
     default_params = {}
-    timeframes = ["M1"]
+    timeframes = ["M1", "M5", "M15"]
     exit_at_bar_close = True
-    # filled into the bot / backtest forms when the strategy is picked
+    # filled into the bot / backtest forms when the strategy is picked (change the timeframe to M5 / M15 afterwards)
     bot_defaults = {"timeframe": "M1", "lots": 0.1, "max_positions": 1, "close_on_opposite": True,
                     "risk_percent": None, "max_hold_bars": None, "breakeven_r": None,
                     "stop_mode": "money", "sl_money": 5, "tp_money": None,
@@ -26,9 +26,12 @@ class CandleChase(Strategy):
         "Picking this strategy fills the bot form with: Lots 0.1, Stops in = Dollars, SL $5, no TP, trailing from +$7 "
         "that locks $5, then moves the SL $2 for every further $2 of profit ($9 → locks $7, $11 → $9, ...). "
         "You can change any of them on the form.",
+        "Timeframe: M1 (default), M5 or M15. The trade always lasts one candle: 1, 5 or 15 minutes.",
     ]
     notes = [
-        "Very high trade frequency: up to one trade per minute, so spread and commission decide the result. "
+        "On M5 / M15 a candle moves several times further than on M1, so a $5 stop at 0.1 lot is hit far more often "
+        "inside the candle. Widen SL $ / Trail start $ (or lower Lots) for the bigger timeframe and backtest each one.",
+        "Very high trade frequency: up to one trade per candle (60 an hour on M1, 12 on M5, 4 on M15), so spread and commission decide the result. "
         "Use it only on symbols with a tight spread and backtest with a realistic spread first.",
         "Momentum-following: it does best in steady, trending bursts and loses in choppy, alternating candles.",
         "The engine checks for a new candle every few seconds (POLL_SECONDS, default 5), so entries happen "

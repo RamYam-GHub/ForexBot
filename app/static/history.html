@@ -16,7 +16,7 @@
   #trades tr.selected > td { background:var(--accent-subtle); }
   #trades tr.selected > td:first-child { box-shadow:inset 3px 0 0 var(--accent); }
 </style>
-<link rel="stylesheet" href="/static/datatable.css?v=14">
+<link rel="stylesheet" href="/static/datatable.css?v=15">
 <link rel="stylesheet" href="/static/assistant.css?v=1">
 </head>
 <body>
@@ -50,12 +50,12 @@
 
   <section id="sec-bybot">
     <h2>By bot</h2>
-    <div class="scroll"><table id="byBot" data-dt="by-bot" data-page-size="10"></table></div>
+    <div class="scroll"><table id="byBot" data-dt="by-bot" data-page-size="10" data-dt-sum="Trades,Net profit,Pips"></table></div>
   </section>
 
   <section id="sec-trades">
     <h2>Closed trades <span id="count" class="muted"></span> <span class="muted" style="font-weight:400">· click a row for its chart</span></h2>
-    <div class="scroll"><table id="trades" data-dt="trades" data-page-size="25"></table></div>
+    <div class="scroll"><table id="trades" data-dt="trades" data-page-size="25" data-dt-sum="Lots,Pips,Comm+swap,Profit"></table></div>
   </section>
 </main>
 
@@ -190,7 +190,7 @@ loadBots().then(load);
 </script>
 <link rel="stylesheet" href="/static/position_chart.css?v=17">
 <script src="/static/position_chart.js?v=21"></script>
-<script src="/static/datatable.js?v=14"></script>
+<script src="/static/datatable.js?v=16"></script>
 <script src="/static/symbols.js?v=14"></script>
 <script src="/static/assistant.js?v=2"></script>
 </body>

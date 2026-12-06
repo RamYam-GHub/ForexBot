@@ -22,6 +22,7 @@
   .targets { max-height:220px; overflow:auto; border:1px solid var(--line); border-radius:var(--radius); padding:6px 10px; }
   .targets label { display:flex; gap:8px; align-items:center; padding:3px 0; font-weight:400; }
 </style>
+<link rel="stylesheet" href="/static/datatable.css?v=15">
 </head>
 <body>
 <header>
@@ -35,7 +36,7 @@
     <div class="cards" id="kpis"></div>
     <ul class="warn-list" id="warnings"></ul>
     <h3 style="margin-top:16px">Trading services <span class="hint">one per active member · RAM = Python worker + its MT5 terminal</span></h3>
-    <div class="scroll"><table id="svcTable"></table></div>
+    <div class="scroll"><table id="svcTable" data-dt="adm-svc" data-page-size="25" data-dt-sum="Python MB,MT5 MB,Total MB,CPU %,Restarts"></table></div>
   </section>
 
   <section id="sec-limits">
@@ -50,12 +51,12 @@
     </form>
     <p class="hint" style="margin:0 0 8px">Applies to every account at once, including running bots (no restart). Open trades are never closed
       by this limit: it only stops new ones. A member can have their own value (member → Profile → Trading limits).</p>
-    <div class="scroll"><table id="limitTable"></table></div>
+    <div class="scroll"><table id="limitTable" data-dt="adm-limits" data-page-size="25"></table></div>
   </section>
 
   <section id="sec-approvals">
     <h2>Waiting for approval <span id="pendingCount" class="muted"></span></h2>
-    <div class="scroll"><table id="pendingTable"></table></div>
+    <div class="scroll"><table id="pendingTable" data-dt="adm-pending" data-page-size="25"></table></div>
   </section>
 
   <section id="sec-members">
@@ -67,7 +68,7 @@
       </select>
       <input id="memberSearch" type="search" placeholder="Search name, email, phone" style="min-width:240px">
     </div>
-    <div class="scroll"><table id="memberTable"></table></div>
+    <div class="scroll"><table id="memberTable" data-dt="adm-members" data-page-size="25"></table></div>
   </section>
 
   <section id="sec-reports">
@@ -82,14 +83,14 @@
     </div>
     <div class="cards" id="reportKpis"></div>
     <h3>Member-wise orders and P&amp;L</h3>
-    <div class="scroll"><table id="reportTable"></table></div>
+    <div class="scroll"><table id="reportTable" data-dt="adm-report" data-page-size="25" data-dt-sum="Balance,Equity,Active orders,Floating P/L,Closed orders,Net P/L"></table></div>
     <h3>Strategies across members</h3>
-    <div class="scroll"><table id="strategyTable"></table></div>
+    <div class="scroll"><table id="strategyTable" data-dt="adm-strategies" data-page-size="25" data-dt-sum="Bots,Running"></table></div>
   </section>
 
   <section id="sec-audit">
     <h2>Audit log</h2>
-    <div class="scroll" style="max-height:420px"><table id="auditTable"></table></div>
+    <div class="scroll" style="max-height:420px"><table id="auditTable" data-dt="adm-audit" data-page-size="25"></table></div>
   </section>
 </main>
 
@@ -116,6 +117,7 @@
 </dialog>
 
 <script src="/static/common.js?v=16"></script>
+<script src="/static/datatable.js?v=16"></script>
 <script src="/static/admin.js?v=5"></script>
 </body>
 </html>
