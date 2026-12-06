@@ -14,7 +14,7 @@
 //|  which the default "NY+7" mode follows for every historical bar. |
 //+------------------------------------------------------------------+
 #property copyright   "Forex Bot"
-#property version     "1.10"
+#property version     "1.21"
 #property description "India Standard Time (IST, UTC+5:30) on the chart: live clock, IST time axis, IST time under the mouse, IST day separators and IST session boxes."
 #property indicator_chart_window
 #ifdef __MQL5__
@@ -49,6 +49,7 @@ input double            InpManualOffset  = 2.0;             // Manual server off
 input group "Clock panel"
 #endif
 input bool              InpShowPanel     = true;            // Show IST clock panel
+input bool              InpPanelDetails  = false;           // Also show date, server time, UTC, PC time and session status
 input ENUM_PANEL_CORNER InpCorner        = PANEL_RIGHT_TOP; // Panel position
 input int               InpPanelX        = 12;              // Panel margin X (px)
 input int               InpPanelY        = 24;              // Panel margin Y (px)
@@ -57,6 +58,7 @@ input color             InpPanelBg       = C'246,248,250';  // Panel background
 input color             InpPanelBorder   = C'208,215,222';  // Panel border
 input color             InpPanelText     = C'31,35,40';     // Panel text
 input color             InpAccent        = C'9,105,218';    // Accent (IST time)
+input color             InpTimeColor     = clrWhite;        // Time colour (time-only panel)
 
 #ifdef __MQL5__
 input group "IST time axis"
@@ -429,13 +431,24 @@ void DrawPanel()
    int off=ServerOffset(server);
    datetime utc=server-off;
    datetime ist=utc+IST_OFFSET;
-   string status=SessionStatus(ist);
    int fs=InpFontSize,lh=(int)(fs*1.9);
-   int w=(int)(fs*25.5),h=lh*4+(int)(fs*2.6)+(status!="" ? lh : 0);
    int cw=(int)ChartGetInteger(0,CHART_WIDTH_IN_PIXELS);
    int ch=(int)ChartGetInteger(0,CHART_HEIGHT_IN_PIXELS,0);
    bool right=(InpCorner==PANEL_RIGHT_TOP || InpCorner==PANEL_RIGHT_BOTTOM);
    bool bottom=(InpCorner==PANEL_RIGHT_BOTTOM || InpCorner==PANEL_LEFT_BOTTOM);
+   if(!InpPanelDetails)
+     {
+      //--- the IST time alone: no background, no caption
+      ObjectDelete(0,PFX+"p_bg");
+      ObjectDelete(0,PFX+"p_t1");
+      int x=right ? cw-InpPanelX : InpPanelX;
+      int y=bottom ? ch-InpPanelY : InpPanelY;
+      ENUM_ANCHOR_POINT a=right ? (bottom ? ANCHOR_RIGHT_LOWER : ANCHOR_RIGHT_UPPER) : (bottom ? ANCHOR_LEFT_LOWER : ANCHOR_LEFT_UPPER);
+      Label(PFX+"p_t2",x,y,HMS(ist),InpTimeColor,(int)(fs*1.6),true,a);
+      return;
+     }
+   string status=SessionStatus(ist);
+   int w=(int)(fs*25.5),h=lh*4+(int)(fs*2.6)+(status!="" ? lh : 0);
    int x=right ? cw-InpPanelX-w : InpPanelX;
    int y=bottom ? ch-InpPanelY-h : InpPanelY;
    Box(PFX+"p_bg",x,y,w,h,InpPanelBg,InpPanelBorder);

@@ -5,7 +5,7 @@ compiled `.ex5` goes in the terminal's `MQL5\Indicators` folder.
 
 | Indicator | What it shows |
 |---|---|
-| `Indicators/ForexBot/IST_TimeZone.mq5` | India Standard Time (UTC+05:30) on any chart: a live clock panel (IST, broker server time with its UTC offset, UTC, PC time, next session countdown); IST time labels along the bottom of the chart; the IST time of the candle under the mouse; dotted IST-midnight day separators; and IST session markers with range and entry-window boxes (default 05:30 / 12:30 / 17:30 IST, the `session_fib_breakout` sessions). |
+| `Indicators/ForexBot/IST_TimeZone.mq5` | India Standard Time (UTC+05:30) on any chart: a live IST clock panel (IST time only; set "Also show date, server time…" to add the date, broker server time, UTC, PC time and next-session countdown); IST time labels along the bottom of the chart; the IST time of the candle under the mouse; dotted IST-midnight day separators; and IST session markers with range and entry-window boxes (default 05:30 / 12:30 / 17:30 IST, the `session_fib_breakout` sessions). |
 
 ## Install / update
 
