@@ -151,7 +151,7 @@
       inMoney ? el("div", { class: "tp-note" }, `Stops in dollars at ${d.lots} lot (${money(perPip)} ${cur} per pip): SL $${d.sl_money} = ${d.sl_pips} pips` +
         (d.tp_money ? `, TP $${d.tp_money} = ${d.tp_pips} pips` : ", no TP") +
         (d.trail_start_money ? `, trailing starts at +$${d.trail_start_money} (${d.trail_activation_pips} pips), locks $${d.trail_lock_money || 0}, then moves $${d.trail_step_money || 0} (${d.trail_step_pips} pips) at a time.` : ", no trailing.")) : "",
-      st?.exit_at_bar_close ? el("div", { class: "tp-warn" }, `${st.name} closes every trade at the close of the candle it opened in, so most trades end before reaching the SL, TP or trailing levels shown here.`) : "",
+      st?.exit_at_bar_close && (d.params || {}).exit_at_candle_close !== false ? el("div", { class: "tp-warn" }, `${st.name} closes every trade at the close of the candle it opened in, so most trades end before reaching the SL, TP or trailing levels shown here.`) : "",
       st?.sets_own_stops ? el("div", { class: "tp-warn" }, `${st.name} sets its own SL/TP from price levels, so these pip values are not used for its trades. The picture shows the trailing / break-even rules only.`) : "",
       li("Risk at SL", `−${P(S.slD)} pips · −${money(S.slD / pip * perPip)} ${cur}`, "neg"),
       li("Target", S.tpD ? `+${P(S.tpD)} pips · +${money(S.tpD / pip * perPip)} ${cur}` : "none (exits by SL / trailing / opposite signal)", S.tpD ? "pos" : ""),

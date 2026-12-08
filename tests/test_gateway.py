@@ -224,14 +224,14 @@ def test_clone_bots_creates_stopped_copies(tmp_path):
     src_dir = gw.workers.member_dir(ids[0])
     src_dir.mkdir(parents=True, exist_ok=True)
     store = BotStore(src_dir / "bots.json")
-    b = store.create(BotSettings(name="Gold breakout", symbol="XAUUSD", timeframe="M15", strategy="donchian_breakout"))
+    b = store.create(BotSettings(name="Gold breakout", symbol="XAUUSD", timeframe="M15", strategy="sma_cross"))
     store.set_enabled(b.id, True)
     a = client()
     login(a, "boss6@example.com")
     r = a.post("/admin/clone", json={"source_user_id": ids[0], "bot_ids": [b.id], "target_user_ids": [ids[1]]}).json()
     assert r["results"][0]["created"] == ["Gold breakout"]
     copies = BotStore(gw.workers.member_dir(ids[1]) / "bots.json").list()
-    assert len(copies) == 1 and copies[0].enabled is False and copies[0].strategy == "donchian_breakout"
+    assert len(copies) == 1 and copies[0].enabled is False and copies[0].strategy == "sma_cross"
     a.post("/admin/clone", json={"source_user_id": ids[0], "bot_ids": [b.id], "target_user_ids": [ids[1]]})
     names = sorted(x.name for x in BotStore(gw.workers.member_dir(ids[1]) / "bots.json").list())
     assert names == ["Gold breakout", "Gold breakout #2"]

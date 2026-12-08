@@ -17,6 +17,8 @@ import pandas as pd
 from app.models import Side
 from app.strategies.base import Strategy
 from app.rules import breakeven_sl, in_hours, parse_hours
+from app.indicators import atr
+from app.models import ATR_TRAIL_STEP
 from app.trailing import compute_trailing_sl
 
 
@@ -42,10 +44,12 @@ class BacktestConfig:
     trail_start_money: float | None = None
     trail_lock_money: float = 0.0
     trail_step_money: float = 0.0
+    trail_atr: float | None = None       # ATR trailing (replaces the pip / $ trailing): distance in ATR(14)
+    trail_atr_start: float = 1.0         # ... starting after this many ATRs of profit
 
 
 def run_backtest(df: pd.DataFrame, strategy: Strategy, cfg: BacktestConfig) -> dict:
-    df = df[["open", "high", "low", "close"]].dropna()
+    df = df[[k for k in ("open", "high", "low", "close", "volume") if k in df]].dropna(subset=["open", "high", "low", "close"])
     orders = strategy.generate_orders(df)          # strategies with their own SL/TP price levels
     if orders is not None:
         signals = orders["signal"].to_numpy()
@@ -63,6 +67,17 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, cfg: BacktestConfig) -> d
     spread, pip = cfg.spread_pips * cfg.pip, cfg.pip
     trades: list[dict] = []
     pos = None  # dict(side, entry, sl, tp, time)
+    A = atr(df, 14).to_numpy() if cfg.trail_atr else None
+
+    def trail_at(i):
+        """(distance, activation, step) in price for bar i, or None: ATR trailing uses that bar's ATR(14)."""
+        if A is not None:
+            if np.isnan(A[i]):
+                return None
+            return cfg.trail_atr * A[i], cfg.trail_atr_start * A[i], ATR_TRAIL_STEP * A[i]
+        if cfg.trail_pips:
+            return cfg.trail_pips * pip, cfg.trail_activation_pips * pip, cfg.trail_step_pips * pip
+        return None
 
     def close(i, price, reason):
         nonlocal pos
@@ -116,11 +131,10 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, cfg: BacktestConfig) -> d
             exit_px = c[i] + spread
         # 2b) exit at this bar's close (with the dollar trail that may have locked profit inside the bar)
         if at_close:
-            if cfg.trail_pips:
+            if trail_at(i):
                 buy = pos["side"] == Side.BUY
                 best = h[i] if buy else l[i] + spread               # most favourable close-side price in the bar
-                lock = compute_trailing_sl(pos["side"], pos["entry"], best, pos["sl"], cfg.trail_pips * pip,
-                                           cfg.trail_activation_pips * pip, cfg.trail_step_pips * pip)
+                lock = compute_trailing_sl(pos["side"], pos["entry"], best, pos["sl"], *trail_at(i))
                 worst = l[i] if buy else h[i] + spread
                 if lock is not None and (worst <= lock if buy else worst >= lock):
                     close(i, lock, "trail"); continue
@@ -134,10 +148,8 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, cfg: BacktestConfig) -> d
             if be is not None:
                 pos["sl"] = be
         # 4) trailing on bar close
-        if cfg.trail_pips:
-            new_sl = compute_trailing_sl(pos["side"], pos["entry"], exit_px, pos["sl"],
-                                         cfg.trail_pips * pip, cfg.trail_activation_pips * pip,
-                                         cfg.trail_step_pips * pip)
+        if trail_at(i):
+            new_sl = compute_trailing_sl(pos["side"], pos["entry"], exit_px, pos["sl"], *trail_at(i))
             if new_sl is not None:
                 pos["sl"] = new_sl
 

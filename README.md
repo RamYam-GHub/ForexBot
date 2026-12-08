@@ -92,7 +92,7 @@ an opposite signal is skipped. With Max positions ≥ 2 it opens a hedge.
   3. **Strategy details & trade plan**, always open and updated live as you change the form;
   4. **Backtest**, where *↓ Use bot settings* copies the bot form into the backtest.
 
-  Links: `/strategies?s=rsi_reversion` selects a strategy, and `/strategies?edit=<bot id>` opens a bot for editing (the Dashboard's Edit button uses it).
+  Links: `/strategies?s=sma_cross` selects a strategy, and `/strategies?edit=<bot id>` opens a bot for editing (the Dashboard's Edit button uses it).
 - **Trade history** (`/history`). Click a closed trade to open the same right-hand chart panel, with no live updates. It shows the candles and the bot's strategy indicators around the trade, from about 80 candles before entry to 40 after exit. On top are the entry and exit markers, the final SL/TP (MT5 keeps them on the position's opening order), the SL/TP zones up to the exit, and the trailing-SL replay. The stat strip shows entry, exit and reason, net P/L, final SL (and where it started), TP and R:R, best/worst excursion, and whether the trail started. "How this trade ended" explains the exit and flags when the trade was in profit by more than it lost, or ran well past its TP. Long trades step up to a larger timeframe automatically; pick any timeframe in the panel. API: `GET /api/history/{position_id}/chart?close_time=&timeframe=`.
 
 ## Symbols
@@ -155,8 +155,6 @@ The **Advisor** page (`/advisor`) keeps studying the bots, every `ADVISOR_HOURS`
 All findings go into the **Recommendations log** (`data/recommendations.json`). Each entry has a status (Open / Applied / Dismissed / Expired / Undone), the evidence, before/after metrics, sources and its full history. Nothing changes until you press Apply. Dismissed items stay dismissed, and findings that stop being true expire on their own.
 
 New bot rules available to every strategy: **Trading hours (UTC)**, **Time stop (candles)** and **Break-even at R**. They work in the backtester and the live engine.
-
-New strategies built from research: **donchian_breakout** (Turtle-style channel breakout; strongest on gold H1–H4) and **bollinger_reversion** (band fade with an ADX/trend regime filter).
 
 ## Timeframe tips (strategy recommendations)
 
@@ -226,13 +224,10 @@ Safety:
 | Strategy | Timeframe | Idea | SL / TP |
 |---|---|---|---|
 | `sma_cross` | any | Fast/slow SMA crossover (trend-following) | bot pips |
-| `rsi_reversion` | any | RSI leaves the oversold/overbought zone (mean reversion), with an optional EMA trend filter | bot pips |
-| `session_fib_breakout` | **M1 only** | Port of `pinescripts/Session Hr trade.txt`. In each IST session (05:30, 12:30, 17:30) the first hour (candle A) sets a range. In the next hour (candle B), the first touch of A's high is a BUY and of A's low is a SELL | **set by the strategy:** SL = range midpoint (0.5), TP = high + ½ range (1.5) / low − ½ range (−0.5) |
 
-For `session_fib_breakout`, the bot's SL pips / TP pips fields are ignored. Recommended bot settings: **M1**, Max positions **1**,
-Close on opposite **No**, Trailing **empty**, and Risk % to keep the money at risk constant even though the range width varies.
-A signal is skipped (and logged) if the price has already moved more than `max_entry_slip` × range past the level, or past the SL or TP.
-Session times, time zone, range/window length, TP extension, SL level and one trade per day are all strategy params.
+Only `sma_cross` ships now (the other strategies were removed on 2026-12-09). To add one, drop a `@register`-decorated
+`Strategy` subclass into `app/strategies/` (see `sma_cross.py`); it appears on the Strategies page, the chart's Strategy
+menu, the backtester and the bot form automatically.
 
 **Time zones:** MT5 reports candle times in the broker's server time (Vantage: UTC+2 in winter, UTC+3 in summer). The app converts
 them to real UTC using `MT5_SERVER_TZ` (default `ny+7`, i.e. New York time + 7 h, which is correct for Vantage) and checks this against the live
@@ -272,7 +267,7 @@ Rules: return +1, −1 or 0 per bar, decided on that bar's **close**, and never 
   ```powershell
   python -m scripts.backtest_cli --synthetic
   python -m scripts.backtest_cli --mt5 EURUSD --timeframe H1 --bars 20000 --sweep "fast=10,20,30" "slow=50,100,200"
-  python -m scripts.backtest_cli --csv data/EURUSD_M15.csv --strategy rsi_reversion --params "{\"trend_ema\":200}"
+  python -m scripts.backtest_cli --csv data/EURUSD_M15.csv --strategy sma_cross --params "{\"trend_ema\":200}"
   ```
 * **CSV format:** columns `time,open,high,low,close`, or an MT5 export with `<DATE>,<TIME>,<OPEN>,...`.
   For long, free history, download from **Dukascopy** (e.g. `npx dukascopy-node -i eurusd -from 2018-01-01 -to 2025-01-01 -t m15 -f csv`).

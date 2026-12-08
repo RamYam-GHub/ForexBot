@@ -13,7 +13,8 @@ from app.brokers.base import Broker
 from app.close_reasons import CloseReasons
 from app.config import Settings
 from app.history import trade_pips
-from app.models import TIMEFRAME_SECONDS, BotConfig, Position, Side, SymbolInfo, resolve_stops
+from app.models import TIMEFRAME_SECONDS, BotConfig, Position, Side, SymbolInfo, atr_trail, resolve_stops
+from app.indicators import atr
 from app.notifier import TelegramNotifier, esc
 from app.risk import DailyLossGuard, lots_for_risk, normalize_volume
 from app.storage import BotStore
@@ -30,6 +31,17 @@ FAST_POLL = 0.5           # seconds between checks while a bot is still waiting 
 FAST_WINDOW = 6.0         # ... for at most this long after the boundary
 
 
+def _aware(t: datetime) -> datetime:
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def read_history_start(data_dir) -> datetime | None:
+    try:
+        return _aware(datetime.fromisoformat((data_dir / "history_start.txt").read_text(encoding="utf-8").strip()))
+    except (OSError, ValueError):
+        return None
+
+
 class TradingEngine:
     def __init__(self, broker: Broker, store: BotStore, settings: Settings,
                  notifier: TelegramNotifier | None = None):
@@ -39,9 +51,18 @@ class TradingEngine:
         # why the engine closed each position; trade history shows it instead of MT5's generic "expert"
         self.close_reasons = CloseReasons(settings.data_dir / "close_reasons.json")
         _raw_history = broker.history
-        broker.history = lambda *a, **k: self.close_reasons.label(_raw_history(*a, **k))
+        # "history starts" (DATA_DIR/history_start.txt, an ISO time): trades closed before it are hidden from the
+        # site, the advisor and the reports. The broker keeps them; this only resets what the app shows.
+        self.history_start = read_history_start(settings.data_dir)
+
+        def _history(*a, **k):
+            rows = self.close_reasons.label(_raw_history(*a, **k))
+            hs = self.history_start
+            return rows if hs is None else [t for t in rows if _aware(t.close_time) >= hs]
+        broker.history = _history
         # account-wide cap on open positions of all bots; the gateway admin can change it live (PUT /api/limits)
         self.max_open_positions = settings.max_open_positions
+        self._atr_cache: dict[tuple[str, str], tuple[int, float | None]] = {}
         self.halted = False
         self.events: deque[dict] = deque(maxlen=500)
         self._last_bar: dict[str, pd.Timestamp] = {}
@@ -165,18 +186,36 @@ class TradingEngine:
                 else:
                     # stopped bot: no new trades, but keep managing the positions it still has open
                     strategy = self._strategy_or_none(bot)
-                    trails = bot.trail_start_money if bot.stop_mode == "money" else bot.trail_pips
+                    trails = bot.trail_atr or (bot.trail_start_money if bot.stop_mode == "money" else bot.trail_pips)
                     managed = trails or bot.max_hold_bars or bot.breakeven_r or (
                         strategy is not None and strategy.exit_at_bar_close)
                     if not managed or not self.broker.positions(bot.symbol, bot.magic):
                         continue
                     info = self.broker.symbol_info(bot.symbol)
-                    bot = resolve_stops(bot, info.pip_value_per_lot)
+                    bot = self._resolve(bot, info)
                     self.manage_trailing(bot, info)
                     self.manage_exits(bot, info, strategy)
             except Exception as e:
                 log.exception("bot %s failed", bot.id)
                 self._event("error", str(e), bot)
+
+    def _resolve(self, bot: BotConfig, info: SymbolInfo) -> BotConfig:
+        """The bot with every stop in pips: $ stops at its lot size, ATR trailing at the current ATR."""
+        bot = resolve_stops(bot, info.pip_value_per_lot)
+        if bot.trail_atr:
+            bot = atr_trail(bot, self.current_atr(bot.symbol, bot.timeframe), info.pip)
+        return bot
+
+    def current_atr(self, symbol: str, timeframe: str) -> float | None:
+        """ATR(14) of the last closed candle, cached until the next candle."""
+        key, slot = (symbol, timeframe), int(time.time() // TIMEFRAME_SECONDS[timeframe])
+        hit = self._atr_cache.get(key)
+        if hit and hit[0] == slot:
+            return hit[1]
+        df = self.broker.get_bars(symbol, timeframe, 100)
+        val = float(atr(df, 14).iloc[-1]) if len(df) >= 15 else None
+        self._atr_cache[key] = (slot, val)
+        return val
 
     @staticmethod
     def _strategy_or_none(bot: BotConfig):
@@ -187,7 +226,7 @@ class TradingEngine:
 
     def process_bot(self, bot: BotConfig) -> None:
         info = self.broker.symbol_info(bot.symbol)
-        bot = resolve_stops(bot, info.pip_value_per_lot)    # $ stops -> pips at the bot's lot size
+        bot = self._resolve(bot, info)          # $ stops and ATR trailing -> pips
         strategy = create_strategy(bot.strategy, bot.params)
         self.manage_trailing(bot, info)
         self.manage_exits(bot, info, strategy)

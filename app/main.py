@@ -352,7 +352,7 @@ def position_chart(ticket: int, timeframe: str | None = None, bars: int = 300):
     n = max(50, min(max(bars, since_entry), 5000))
     info = broker.symbol_info(p.symbol)
     if bot is not None and info.pip_value_per_lot > 0:
-        bot = resolve_stops(bot, info.pip_value_per_lot)   # $ stops -> pips for the SL / trailing estimates
+        bot = engine._resolve(bot, info)   # $ stops and ATR trailing -> pips for the SL / trailing estimates
     df = broker.get_bars(p.symbol, tf, n + (strat.min_bars if strat else 0) + 50)
     if df.empty:
         raise HTTPException(400, "No price history")
@@ -454,7 +454,7 @@ def closed_trade_chart(position_id: int, close_time: str | None = None, timefram
             strat = None
     info = broker.symbol_info(t.symbol)
     if bot is not None and info.pip_value_per_lot > 0:
-        bot = resolve_stops(bot, info.pip_value_per_lot)   # $ stops -> pips for the SL / trailing estimates
+        bot = engine._resolve(bot, info)   # $ stops and ATR trailing -> pips for the SL / trailing estimates
     warm = (strat.min_bars if strat else 0) + 50
     start = pd.Timestamp(t.open_time) - tf_delta * (80 + warm)
     end = min(pd.Timestamp(t.close_time) + tf_delta * 40, pd.Timestamp.now(tz="UTC"))
@@ -635,6 +635,57 @@ def market_chart(symbol: str, timeframe: str = "M15", bars: int = 500):
     return {"symbol": symbol, "timeframe": timeframe, "digits": info.digits, "pip": info.pip,
             "bid": tick.bid, "ask": tick.ask, "time": tick.time.isoformat(),
             "bars": out, "day": day, "book": book, "broker": settings.broker}
+
+
+@app.get("/api/market/{symbol}/strategy", dependencies=[api])
+def market_strategy(symbol: str, strategy: str, timeframe: str = "M15", bars: int = 1000, params: str = ""):
+    """Chart page: a strategy applied to the chart's candles: its indicator lines, and the BUY / SELL signals
+    (with the strategy's own SL / TP levels when it sets them), keyed by candle time (epoch seconds, like the
+    chart's bars). Closed candles only, the same data the bots and the backtester see."""
+    if timeframe not in TIMEFRAME_SECONDS:
+        raise HTTPException(400, f"Unknown timeframe {timeframe}")
+    try:
+        p = json.loads(params) if params.strip() else {}
+        if not isinstance(p, dict):
+            raise ValueError("params must be a JSON object")
+        strat = create_strategy(strategy, p)
+        check_timeframe(strategy, timeframe)
+        info = broker.symbol_info(symbol)
+    except Exception as e:
+        raise HTTPException(400, str(e))
+    n = max(50, min(int(bars), 5000))
+    try:
+        df = broker.get_bars(symbol, timeframe, n + strat.min_bars + 50)
+    except Exception as e:
+        raise HTTPException(400, f"Symbol {symbol}: {e}")
+    if len(df) < strat.min_bars + 2:
+        raise HTTPException(400, f"Not enough history for {strategy} ({len(df)} candles, needs {strat.min_bars})")
+    orders = strat.generate_orders(df)
+    sig = orders["signal"] if orders is not None else strat.generate_signals(df)
+    ind = strat.indicators(df)
+    tail = df.iloc[-n:]
+    m = len(tail)
+    times = [int(t.timestamp()) for t in tail.index]
+
+    def num(v):
+        return None if v is None or v != v else round(float(v), 8)
+
+    signals = []
+    for t, v in sig.iloc[-m:].items():
+        if not v:
+            continue
+        row = {"t": int(t.timestamp()), "side": "buy" if v > 0 else "sell", "price": num(df.at[t, "close"])}
+        if orders is not None:
+            row["sl"], row["tp"] = num(orders.at[t, "sl"]), num(orders.at[t, "tp"])
+        signals.append(row)
+    try:
+        state = strat.explain_state(df, info.pip)
+    except Exception:
+        state = []
+    return {"strategy": strategy, "params": strat.params, "timeframe": timeframe, "t": times,
+            "overlays": {k: [num(x) for x in v.iloc[-m:]] for k, v in ind.get("overlays", {}).items()},
+            "signals": signals, "state": state, "sets_own_stops": bool(strat.sets_own_stops),
+            "last_closed": times[-1] if times else None}
 
 
 @app.get("/api/quote/{symbol}", dependencies=[api])
@@ -1023,6 +1074,8 @@ class BacktestRequest(BaseModel):
     trail_start_money: float | None = Field(None, gt=0)
     trail_lock_money: float = Field(0, ge=0)
     trail_step_money: float = Field(0, ge=0)
+    trail_atr: float | None = Field(None, gt=0, le=20)
+    trail_atr_start: float = Field(1.0, ge=0, le=20)
 
 
 @app.post("/api/backtest", dependencies=[api])
@@ -1058,7 +1111,8 @@ def backtest(req: BacktestRequest):
                          max_hold_bars=req.max_hold_bars, breakeven_r=req.breakeven_r,
                          stop_mode=req.stop_mode, sl_money=req.sl_money, tp_money=req.tp_money,
                          trail_start_money=req.trail_start_money, trail_lock_money=req.trail_lock_money,
-                         trail_step_money=req.trail_step_money)
+                         trail_step_money=req.trail_step_money, trail_atr=req.trail_atr,
+                         trail_atr_start=req.trail_atr_start)
     try:
         result = run_backtest(df, strat, cfg)
     except ValueError as e:  # e.g. bad trade_hours

@@ -62,23 +62,13 @@ def test_backtest_breakeven_limits_losses():
     assert min(t["pips"] for t in be["trades"]) >= -20 - 5
 
 
-@pytest.mark.parametrize("name", ["donchian_breakout", "bollinger_reversion"])
-def test_new_strategies_signal(name):
-    df = synthetic_bars(3000, seed=1)
-    s = create_strategy(name, {})
-    sig = s.generate_signals(df)
-    assert set(np.unique(sig)) <= {-1, 0, 1} and (sig != 0).sum() > 0
-    assert s.indicators(df)["overlays"]
-    assert s.explain_state(df, 0.0001)
-
-
 def test_filters_reduce_signals():
     df = synthetic_bars(3000, seed=2)
     plain = (create_strategy("sma_cross", {"fast": 5, "slow": 20}).generate_signals(df) != 0).sum()
     filt = (create_strategy("sma_cross", {"fast": 5, "slow": 20, "adx_min": 25}).generate_signals(df) != 0).sum()
     assert filt <= plain
-    lo = (create_strategy("donchian_breakout", {"long_only": True}).generate_signals(df) == -1).sum()
-    assert lo == 0
+    trend = (create_strategy("sma_cross", {"fast": 5, "slow": 20, "trend_ema": 200}).generate_signals(df) != 0).sum()
+    assert trend <= plain
 
 
 def test_ideas_are_well_formed():
@@ -129,15 +119,15 @@ def test_apply_and_remove_ideas_api(tmp_path, monkeypatch):
     H = {"X-API-Key": "k"}
     with TestClient(main.app) as c:
         b = c.post("/api/bots", headers=H, json={"name": "t", "symbol": "EURUSD", "timeframe": "M15",
-                                                  "strategy": "rsi_reversion", "sl_pips": 20}).json()
-        r = c.post("/api/ideas/apply", headers=H, json={"bot_id": b["id"], "ideas": ["rsi_trend200", "time_stop", "atr_stops"]})
+                                                  "strategy": "sma_cross", "sl_pips": 20}).json()
+        r = c.post("/api/ideas/apply", headers=H, json={"bot_id": b["id"], "ideas": ["sma_trend200", "time_stop", "atr_stops"]})
         assert r.status_code == 200, r.text
         bot = r.json()["bot"]
         assert bot["params"]["trend_ema"] == 200 and bot["max_hold_bars"] == 20 and bot["sl_pips"] != 20
-        assert set(c.get(f"/api/ideas/applied?bot_id={b['id']}", headers=H).json()) == {"rsi_trend200", "time_stop", "atr_stops"}
+        assert set(c.get(f"/api/ideas/applied?bot_id={b['id']}", headers=H).json()) == {"sma_trend200", "time_stop", "atr_stops"}
 
         # remove two of the three: only their fields go back
-        r = c.post("/api/ideas/remove", headers=H, json={"bot_id": b["id"], "ideas": ["rsi_trend200", "atr_stops"]})
+        r = c.post("/api/ideas/remove", headers=H, json={"bot_id": b["id"], "ideas": ["sma_trend200", "atr_stops"]})
         assert r.status_code == 200, r.text
         bot = r.json()["bot"]
         assert bot["params"].get("trend_ema", 0) == 0 and bot["sl_pips"] == 20 and bot["max_hold_bars"] == 20
@@ -149,7 +139,7 @@ def test_apply_and_remove_ideas_api(tmp_path, monkeypatch):
         u = c.post(f"/api/recommendations/{rec['id']}/revert", headers=H)
         assert u.status_code == 200, u.text
         assert c.get("/api/bots", headers=H).json()[0]["params"]["trend_ema"] == 200
-        assert set(c.get(f"/api/ideas/applied?bot_id={b['id']}", headers=H).json()) == {"rsi_trend200", "time_stop", "atr_stops"}
+        assert set(c.get(f"/api/ideas/applied?bot_id={b['id']}", headers=H).json()) == {"sma_trend200", "time_stop", "atr_stops"}
 
         # removing the last idea marks the original entry as undone
         c.post("/api/ideas/remove", headers=H, json={"bot_id": b["id"], "ideas": ["time_stop"]})
@@ -219,3 +209,10 @@ def test_closed_trade_chart(tmp_path, monkeypatch):
         assert 0 <= d["closed"]["exit_index"] < len(d["times"])
         assert c.get("/api/history/999999/chart", headers=H).status_code == 404
     get_settings.cache_clear()
+
+
+def test_recstore_accepts_a_partial_file(tmp_path):
+    f = tmp_path / "recs.json"
+    f.write_text('{"items": []}')
+    r = RecStore(f)
+    assert r.data["runs"] == [] and r.items() == []

@@ -146,7 +146,7 @@ class Assistant:
             Use the ids with test_ideas.
 
             Args:
-                strategy: Strategy name, e.g. rsi_reversion.
+                strategy: Strategy name, e.g. sma_cross.
             """
             return _j([{k: i[k] for k in ("id", "title", "why", "source", "change", "generic")} | {"refs": [r["title"] for r in i["refs"]]}
                        for i in ideas_for(strategy)])

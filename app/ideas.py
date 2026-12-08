@@ -70,69 +70,11 @@ BY_STRATEGY = {
         {"id": "sma_to_h1", "title": "Move to H1", "why": "Crossovers lose on M1–M5 (spread + noise); every pair was profitable on gold H1.",
          "source": "backtest", "refs": ["own"], "change": {"timeframe": "H1", "stops_atr": {"sl": 1.5, "tp": 3.0, "trail": 1.5, "act": 1.0}}},
     ],
-    "rsi_reversion": [
-        {"id": "rsi_trend200", "title": "Trend filter EMA 200 (buy dips in uptrends only)",
-         "why": "Without it the strategy lost on every timeframe in our tests. With it, M5–H4 turned profitable on gold.",
-         "source": "backtest", "refs": ["own", "tharp_mr"], "change": {"params": {"trend_ema": 200}}},
-        {"id": "rsi_adx25", "title": "Range filter: only trade when ADX < 25",
-         "why": "Mean reversion fails in strong trends. A low-ADX regime filter is the textbook fix.",
-         "source": "research", "refs": ["tharp_mr", "mr_guide"], "change": {"params": {"adx_max": 25}}},
-        {"id": "rsi_25_75", "title": "Stricter levels 25 / 75", "why": "Fewer but more stretched signals.",
-         "source": "backtest", "refs": ["own"], "change": {"params": {"oversold": 25, "overbought": 75}}},
-        {"id": "rsi_to_h1", "title": "Move to H1 with the trend filter",
-         "why": "Best result for this strategy in our tests (gold H1 PF 2.1).", "source": "backtest", "refs": ["own"],
-         "change": {"timeframe": "H1", "params": {"trend_ema": 200}, "stops_atr": {"sl": 1.5, "tp": 3.0, "trail": 1.5, "act": 1.0}}},
-    ],
-    "session_fib_breakout": [
-        {"id": "fib_tp1", "title": "Take profit at the 2.0 level (tp_extension 1.0)",
-         "why": "Made gold profitable in our M1 tests (PF 1.00 → 1.17).", "source": "backtest", "refs": ["own"],
-         "change": {"params": {"tp_extension": 1.0}}},
-        {"id": "fib_minrange", "title": "Skip sessions with a tiny range (< 50% of normal)",
-         "why": "Breakouts from unusually narrow ranges fail more often.", "source": "research", "refs": ["orb"],
-         "change": {"params": {"min_range_pct": 0.5}}},
-        {"id": "fib_no_asia", "title": "Drop the 05:30 IST (Asian) session",
-         "why": "Low liquidity: breakouts tend to reverse. London-open breakouts are the classic version.",
-         "source": "research", "refs": ["london_bo", "orb"], "change": {"params": {"sessions": "12:30,17:30"}}},
-        {"id": "fib_one_day", "title": "One trade per day", "why": "Helped EURUSD in our tests (PF 1.17).",
-         "source": "backtest", "refs": ["own"], "change": {"params": {"one_trade_per_day": True}}},
-        {"id": "fib_sl_edge", "title": "SL at the far end of the range (sl_level 0)",
-         "why": "Helped EURUSD (PF 1.13) but hurt gold. The advisor tests it per bot.", "source": "backtest",
-         "refs": ["own"], "change": {"params": {"sl_level": 0.0}}},
-    ],
-    "donchian_breakout": [
-        {"id": "don_long", "title": "Long only (gold)", "why": "Public tests found that gold's breakout edge comes mostly from the "
-         "long side, because of its long-term uptrend.", "source": "research", "refs": ["donchian_gold"],
-         "change": {"params": {"long_only": True}}},
-        {"id": "don_55", "title": "Turtle system 2: 55-candle channel", "why": "Fewer, stronger breakouts.",
-         "source": "research", "refs": ["turtle", "donchian_qs"], "change": {"params": {"period": 55}}},
-        {"id": "don_trend200", "title": "Trend filter EMA 200", "why": "Only trade breakouts in the direction of the major trend.",
-         "source": "research", "refs": ["whipsaw"], "change": {"params": {"trend_ema": 200}}},
-    ],
-    "bollinger_reversion": [
-        {"id": "bb_adx20", "title": "Stricter range filter: ADX < 20", "why": "Only fade moves in clearly quiet markets.",
-         "source": "research", "refs": ["tharp_mr", "mr_guide"], "change": {"params": {"adx_max": 20}}},
-        {"id": "bb_trend200", "title": "Trend filter EMA 200", "why": "Buy lower-band dips only in uptrends.",
-         "source": "research", "refs": ["mr_guide"], "change": {"params": {"trend_ema": 200}}},
-        {"id": "bb_std25", "title": "Wider bands (2.5 σ)", "why": "Fewer, more stretched signals.", "source": "research",
-         "refs": ["mr_guide"], "change": {"params": {"std": 2.5}}},
-    ],
 }
 
 # Research notes recorded in the recommendations log (source = research). Add new entries when
 # new sources are studied; the advisor seeds each one once (by id).
 RESEARCH_LOG = [
-    {"id": "research-2026-12-02-donchian", "date": "2026-12-02", "strategy": "donchian_breakout",
-     "title": "New strategy built: Donchian channel breakout (Turtle-style)",
-     "detail": "Built from the Turtle trading rules (20/55-candle channel breakouts with ATR stops). Practitioner tests report "
-               "it is profitable on gold, largely because of gold's uptrend (so a long-only option was added), and "
-               "negative on EURUSD H4 in 2026. Backtest it on your symbol before running it.",
-     "refs": ["turtle", "donchian_qs", "donchian_gold"]},
-    {"id": "research-2026-12-02-bollinger", "date": "2026-12-02", "strategy": "bollinger_reversion",
-     "title": "New strategy built: Bollinger Band reversion with ADX range filter",
-     "detail": "A standard mean-reversion system. Sources agree that a regime filter (low ADX or ATR below average) is "
-               "essential, and typical results are a 55–65% win rate with a profit factor of about 1.2–1.8. No independent "
-               "forex study was found, so rely on your own backtests.",
-     "refs": ["tharp_mr", "mr_guide"]},
     {"id": "research-2026-12-02-adx", "date": "2026-12-02", "strategy": "sma_cross",
      "title": "Research: ADX filters on MA crossovers are not proven",
      "detail": "ADX is widely promoted as a whipsaw filter, but no rigorous study confirms it improves MA crossovers, and "
@@ -140,12 +82,6 @@ RESEARCH_LOG = [
                "(StockCharts). The ADX idea is therefore only recommended when the advisor's backtest on your bot "
                "shows a real improvement.",
      "refs": ["tharp_adx", "whipsaw"]},
-    {"id": "research-2026-12-02-session", "date": "2026-12-02", "strategy": "session_fib_breakout",
-     "title": "Research: range-breakout management (time stop, break-even, session choice)",
-     "detail": "London/opening-range breakout write-ups use a time stop when the breakout doesn't follow through, move the "
-               "stop to break-even after a partial target, and favour the London open over the Asian session. These "
-               "became the time stop, break-even, range filter and drop-Asia ideas.",
-     "refs": ["london_bo", "time_stop", "orb"]},
 ]
 
 

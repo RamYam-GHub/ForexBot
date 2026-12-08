@@ -18,7 +18,7 @@ from app.trailing import compute_trailing_sl
 
 def test_strategies_registered():
     names = {s["name"] for s in list_strategies()}
-    assert {"sma_cross", "rsi_reversion"} <= names
+    assert "sma_cross" in names
 
 
 def test_sma_cross_signals_on_cross_only():
@@ -122,7 +122,7 @@ def test_api_smoke(tmp_path, monkeypatch):
         assert c.get("/api/history?days=7", headers=h).json()["summary"]["trades"] == 0
         assert c.get("/history").status_code == 200
         assert c.post("/api/telegram/test", headers=h).status_code == 400  # not configured in tests
-        bt = c.post("/api/backtest", headers=h, json={"strategy": "rsi_reversion", "bars": 2000}).json()
+        bt = c.post("/api/backtest", headers=h, json={"strategy": "sma_cross", "bars": 2000}).json()
         assert "stats" in bt and bt["bars"] == 2000
     get_settings.cache_clear()
 
@@ -295,17 +295,15 @@ def test_stopped_bot_keeps_trailing(cmd_env):
 def test_strategy_param_validation_and_metadata():
     with pytest.raises(ValueError):
         create_strategy("sma_cross", {"fast": 50, "slow": 20})
-    with pytest.raises(ValueError):
-        create_strategy("rsi_reversion", {"oversold": 70, "overbought": 30})
     for s in list_strategies():
-        if s["name"] in ("sma_cross", "rsi_reversion"):
+        if s["name"] == "sma_cross":
             assert s["rules"] and s["notes"] and set(s["param_info"]) == set(s["default_params"])
 
 
 def test_strategy_indicators_and_state():
     df = synthetic_bars(400)
-    for name in ("sma_cross", "rsi_reversion"):
-        params = {"trend_ema": 50} if name == "rsi_reversion" else {}
+    for name in ("sma_cross",):
+        params = {"trend_ema": 50}
         s = create_strategy(name, params)
         ind = s.indicators(df)
         assert ind["overlays"] or ind["panels"]
@@ -362,9 +360,9 @@ def test_quote_and_preview_endpoints(tmp_path, monkeypatch):
         q = c.get("/api/quote/EURUSD", headers=h).json()
         assert q["ask"] > q["bid"] and q["pip"] == pytest.approx(0.0001) and q["pip_value_per_lot"] == 10
         pv = c.post("/api/strategies/preview", headers=h,
-                    json={"strategy": "rsi_reversion", "params": {"trend_ema": 100}, "symbol": "EURUSD",
+                    json={"strategy": "sma_cross", "params": {"trend_ema": 100}, "symbol": "EURUSD",
                           "timeframe": "M15", "bars": 120}).json()
-        assert len(pv["close"]) == 120 and "RSI 14" in pv["panels"] and "EMA 100" in pv["overlays"]
+        assert len(pv["close"]) == 120 and "SMA 20" in pv["overlays"] and "EMA 100" in pv["overlays"]
         assert pv["state"] and pv["next_evaluation"] > pv["last_closed_bar"]
         bad = c.post("/api/strategies/preview", headers=h, json={"strategy": "sma_cross", "params": {"fast": 60, "slow": 20}})
         assert bad.status_code == 400
@@ -405,7 +403,7 @@ def test_backtest_symbol_case_live_spread_and_readable_errors(tmp_path, monkeypa
     from fastapi.testclient import TestClient
     h = {"X-API-Key": "k"}
     with TestClient(main.app) as c:
-        r = c.post("/api/backtest", headers=h, json={"strategy": "rsi_reversion", "symbol": "xauusd", "timeframe": "M1",
+        r = c.post("/api/backtest", headers=h, json={"strategy": "sma_cross", "symbol": "xauusd", "timeframe": "M1",
                                                      "bars": 1500, "sl_pips": 400, "tp_pips": 800, "trail_pips": 300})
         assert r.status_code == 200, r.text
         j = r.json()
@@ -420,7 +418,7 @@ def test_backtest_symbol_case_live_spread_and_readable_errors(tmp_path, monkeypa
     get_settings.cache_clear()
 
 
-# ---------------------------------------------------------------- session_fib_breakout
+# ---------------------------------------------------------------- MT5 time + strategy price levels
 def test_mt5_server_time_converter():
     from app.brokers.mt5_broker import server_time_converter
     conv = server_time_converter("ny+7")
@@ -429,60 +427,6 @@ def test_mt5_server_time_converter():
     assert str(utc[0]) == "2026-12-01 14:57:02+00:00"   # winter: server = UTC+2
     assert str(utc[1]) == "2026-07-01 09:00:00+00:00"   # summer: server = UTC+3
     assert str(server_time_converter("+03:00")(naive)[0]) == "2026-12-01 13:57:02+00:00"
-
-
-def _session_df(b_bars, start="2026-11-30 20:00", a_hi=110.0, a_lo=100.0):
-    """M1 bars (UTC). Session 1 05:30 IST = 00:00 UTC: candle A 00:00-01:00, candle B 01:00-02:00.
-    b_bars: {minute offset into B: (open, high, low, close)}"""
-    idx = pd.date_range(start, "2026-12-01 02:59", freq="1min", tz="UTC")
-    o = np.full(len(idx), 105.0); h = o + 0.5; l = o - 0.5; c = o.copy()
-    df = pd.DataFrame({"open": o, "high": h, "low": l, "close": c}, index=idx)
-    a0 = pd.Timestamp("2026-12-01 00:00", tz="UTC")
-    df.loc[a0 + pd.Timedelta(minutes=10), "high"] = a_hi
-    df.loc[a0 + pd.Timedelta(minutes=40), "low"] = a_lo
-    for m, (bo, bh, bl, bc) in b_bars.items():
-        df.loc[a0 + pd.Timedelta(minutes=60 + m), ["open", "high", "low", "close"]] = [bo, bh, bl, bc]
-    return df
-
-
-def test_session_fib_breakout_buy_levels():
-    s = create_strategy("session_fib_breakout", {"sessions": "05:30"})
-    df = _session_df({20: (109.0, 110.5, 108.8, 110.2)})
-    o = s.generate_orders(df)
-    hits = o[o.signal != 0]
-    assert len(hits) == 1
-    t, row = hits.index[0], hits.iloc[0]
-    assert t == pd.Timestamp("2026-12-01 01:20", tz="UTC") and row.signal == 1
-    assert row.level == 110 and row.sl == 105 and row.tp == 115 and row.max_entry == 112.5
-    assert s.explain_state(df.loc[:"2026-12-01 01:30"], 0.01)
-
-
-def test_session_fib_breakout_sell_tie_partial_and_one_per_day():
-    s = create_strategy("session_fib_breakout", {"sessions": "05:30"})
-    # both edges in one minute, opened above the midpoint -> SELL
-    o = s.generate_orders(_session_df({5: (106.0, 110.2, 99.5, 101.0)}))
-    row = o[o.signal != 0].iloc[0]
-    assert row.signal == -1 and row.sl == 105 and row.tp == 95 and row.level == 100
-    # data that starts in the middle of candle A -> range incomplete -> no trade
-    partial = _session_df({20: (109.0, 110.5, 108.8, 110.2)}, start="2026-12-01 00:30")
-    assert (s.generate_orders(partial).signal == 0).all()
-    # second session (06:30 IST = 01:00 UTC) also breaks out, but one_trade_per_day keeps only the first
-    df = _session_df({20: (109.0, 110.5, 108.8, 110.2)})
-    df.loc["2026-12-01 02:30", ["high"]] = 130.0
-    two = create_strategy("session_fib_breakout", {"sessions": "05:30,06:30"})
-    assert (two.generate_orders(df).signal != 0).sum() == 2
-    one = create_strategy("session_fib_breakout", {"sessions": "05:30,06:30", "one_trade_per_day": True})
-    assert (one.generate_orders(df).signal != 0).sum() == 1
-
-
-def test_session_fib_breakout_param_validation():
-    for bad in ({"sessions": "25:00"}, {"sessions": "23:30"}, {"timezone": "Mars/Base"}, {"sl_level": 1.2}, {"sessions": ""}):
-        with pytest.raises(ValueError):
-            create_strategy("session_fib_breakout", bad)
-    from app.strategies import check_timeframe
-    with pytest.raises(ValueError):
-        check_timeframe("session_fib_breakout", "M15")
-    check_timeframe("session_fib_breakout", "M1")
 
 
 def test_engine_uses_strategy_levels_and_skips_runaway(tmp_path):
@@ -506,13 +450,13 @@ def test_engine_uses_strategy_levels_and_skips_runaway(tmp_path):
 
 
 def test_backtest_with_strategy_levels():
-    s = create_strategy("session_fib_breakout", {"sessions": "05:30"})
-    df = _session_df({20: (109.0, 110.5, 108.8, 110.2), 21: (110.2, 111.0, 110.0, 110.8)})
-    df.loc["2026-12-01 01:22":"2026-12-01 02:59", ["open", "high", "low", "close"]] = [111.0, 111.5, 110.5, 111.0]
-    df.loc["2026-12-01 01:40", ["high"]] = 115.5                # rally to the 1.5 target
+    s = create_strategy("t_levels", {"every": 5, "sl_off": 2.0, "tp_off": 5.0})
+    idx = pd.date_range("2026-12-01", periods=12, freq="1min", tz="UTC")
+    df = pd.DataFrame({"open": 100.0, "high": 100.5, "low": 99.5, "close": 100.0}, index=idx)
+    df.iloc[7, df.columns.get_loc("high")] = 105.5                 # rally to the target after the entry at bar 5
     res = run_backtest(df, s, BacktestConfig(spread_pips=0, pip=0.01, pip_value_per_lot=1, lots=1, trail_pips=None))
-    [t] = res["trades"]
-    assert t["side"] == "buy" and t["reason"] == "tp" and t["entry"] == pytest.approx(110.2) and t["exit"] == 115
+    t = res["trades"][0]
+    assert t["side"] == "buy" and t["reason"] == "tp" and t["entry"] == pytest.approx(100.0) and t["exit"] == 105
     assert res["stats"]["signals_skipped"] == 0
 
 
@@ -529,38 +473,38 @@ def test_api_rejects_wrong_timeframe_for_m1_strategy(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     h = {"X-API-Key": "k"}
     with TestClient(main.app) as c:
-        bad = c.post("/api/bots", headers=h, json={"strategy": "session_fib_breakout", "timeframe": "M15"})
+        bad = c.post("/api/bots", headers=h, json={"strategy": "t_levels", "timeframe": "M15"})
         assert bad.status_code == 400 and "M1" in bad.json()["detail"]
-        ok = c.post("/api/bots", headers=h, json={"strategy": "session_fib_breakout", "timeframe": "M1", "symbol": "XAUUSD"})
+        ok = c.post("/api/bots", headers=h, json={"strategy": "t_levels", "timeframe": "M1", "symbol": "XAUUSD"})
         assert ok.status_code == 200
-        bt = c.post("/api/backtest", headers=h, json={"strategy": "session_fib_breakout", "symbol": "XAUUSD",
+        bt = c.post("/api/backtest", headers=h, json={"strategy": "t_levels", "symbol": "XAUUSD",
                                                       "timeframe": "M1", "bars": 4000})
         assert bt.status_code == 200 and "signals_skipped" in bt.json()["stats"]
-        pv = c.post("/api/strategies/preview", headers=h, json={"strategy": "session_fib_breakout",
+        pv = c.post("/api/strategies/preview", headers=h, json={"strategy": "t_levels",
                                                                 "symbol": "XAUUSD", "timeframe": "M1"})
-        assert pv.status_code == 200 and "SL 0.5 (mid)" in pv.json()["overlays"]
+        assert pv.status_code == 200 and "Level" in pv.json()["overlays"]
     get_settings.cache_clear()
 
 
-# ---------------- candle_chase + stops in dollars (stop_mode = "money")
+# ---------------- exit at candle close (t_candle) + stops in dollars (stop_mode = "money")
 class _NoNoise:
     @staticmethod
     def normal(*a, **k):
         return 0.0
 
 
-def test_candle_chase_signals_and_metadata():
+def test_t_candle_signals_and_metadata():
     idx = pd.date_range("2026-12-01", periods=4, freq="1min", tz="UTC")
     df = pd.DataFrame({"open": [1.0, 1.2, 1.1, 1.1], "high": [1.3] * 4, "low": [0.9] * 4,
                        "close": [1.1, 1.1, 1.1, 1.0]}, index=idx)
-    s = create_strategy("candle_chase")
+    s = create_strategy("t_candle")
     assert list(s.generate_signals(df)) == [1, -1, 0, -1]          # bullish, bearish, doji, bearish
-    meta = next(x for x in list_strategies() if x["name"] == "candle_chase")
+    meta = next(x for x in list_strategies() if x["name"] == "t_candle")
     d = meta["bot_defaults"]
     assert meta["timeframes"] == ["M1", "M5", "M15"] and meta["exit_at_bar_close"]
     assert (d["lots"], d["stop_mode"], d["sl_money"], d["trail_start_money"], d["trail_lock_money"],
             d["trail_step_money"]) == (0.1, "money", 5, 7, 5, 2)
-    BotSettings(strategy="candle_chase", **d)                        # the defaults are valid bot settings
+    BotSettings(strategy="t_candle", **d)                        # the defaults are valid bot settings
 
 
 def test_resolve_stops_money_to_pips():
@@ -595,11 +539,11 @@ def test_engine_money_stops_trailing_and_exit_at_close(tmp_path):
     store = BotStore(tmp_path / "bots.json")
     engine = TradingEngine(broker, store, Settings("paper", None, "", "", None, "", 1, tmp_path, 50, 5), FakeNotifier())
     info = broker.symbol_info("EURUSD")
-    d = create_strategy("candle_chase").bot_defaults
-    bot = store.create(BotSettings(strategy="candle_chase", symbol="EURUSD", **d))
+    d = create_strategy("t_candle").bot_defaults
+    bot = store.create(BotSettings(strategy="t_candle", symbol="EURUSD", **d))
     from app.models import resolve_stops
     rbot = resolve_stops(bot, info.pip_value_per_lot)
-    strat = create_strategy("candle_chase")
+    strat = create_strategy("t_candle")
     px = broker.get_tick("EURUSD").ask
     engine.open_trade(rbot, Side.BUY, info)
     [p] = broker.positions(magic=bot.magic)
@@ -623,7 +567,7 @@ def test_backtest_money_stops_and_exit_in_entry_candle():
     df = synthetic_bars(3000, freq="1min")
     cfg = BacktestConfig(spread_pips=0.5, pip_value_per_lot=10.0, lots=0.1, stop_mode="money", sl_money=5,
                          tp_money=None, trail_start_money=7, trail_lock_money=5, trail_step_money=2)
-    trades = run_backtest(df, create_strategy("candle_chase"), cfg)["trades"]
+    trades = run_backtest(df, create_strategy("t_candle"), cfg)["trades"]
     assert len(trades) > 1000
     assert all(t["entry_time"] == t["exit_time"] for t in trades)
     assert {t["reason"] for t in trades} <= {"sl", "trail", "candle close", "end"}
@@ -633,18 +577,6 @@ def test_backtest_money_stops_and_exit_in_entry_candle():
     res = run_backtest(synthetic_bars(), create_strategy("sma_cross"),
                        BacktestConfig(pip_value_per_lot=10.0, lots=0.1, stop_mode="money", sl_money=20, tp_money=40))
     assert all(t["pips"] >= -20.01 - 0 for t in res["trades"] if t["reason"] == "sl")
-
-
-def test_legacy_candle_chase_params_are_upgraded():
-    old = {"strategy": "candle_chase", "timeframe": "M1", "lots": 0.1, "sl_pips": 20,
-           "params": {"sl_usd": 5, "trail_start_usd": 7, "trail_lock_usd": 5, "trail_step_usd": 2}}
-    s = BotSettings(**old)
-    assert s.params == {} and s.stop_mode == "money"
-    assert (s.sl_money, s.tp_money, s.trail_start_money, s.trail_lock_money, s.trail_step_money) == (5, None, 7, 5, 2)
-    create_strategy(s.strategy, s.params)
-    # a form already in $ mode keeps its own $ values; only the stale params are dropped
-    f = BotSettings(**{**old, "stop_mode": "money", "sl_money": 9})
-    assert f.params == {} and f.sl_money == 9
 
 
 def test_worker_limits_endpoint_changes_engine_cap(tmp_path, monkeypatch):
@@ -674,14 +606,14 @@ def test_engine_close_reason_replaces_generic_expert(tmp_path):
     notes = FakeNotifier()
     engine = TradingEngine(broker, store, Settings("paper", None, "", "", None, "", 1, tmp_path, 50, 5), notes)
     info = broker.symbol_info("EURUSD")
-    bot = store.create(BotSettings(strategy="candle_chase", **create_strategy("candle_chase").bot_defaults))
+    bot = store.create(BotSettings(strategy="t_candle", **create_strategy("t_candle").bot_defaults))
     rbot = __import__("app.models", fromlist=["resolve_stops"]).resolve_stops(bot, info.pip_value_per_lot)
     engine.track_closures()                                       # snapshot
     engine.open_trade(rbot, Side.BUY, info)
     engine.track_closures()
     [p] = broker.positions(magic=bot.magic)
     p.open_time -= timedelta(minutes=2)
-    engine.manage_exits(rbot, info, create_strategy("candle_chase"))
+    engine.manage_exits(rbot, info, create_strategy("t_candle"))
     engine.track_closures()
     [t] = [t for t in broker.history(p.open_time - timedelta(minutes=1)) if t.position_id == p.ticket]
     assert t.reason == "candle close"
@@ -702,7 +634,7 @@ def test_engine_wakes_right_after_candle_close(tmp_path):
     settings = replace(Settings("paper", None, "", "", None, "", 1, tmp_path, 50, 5), poll_seconds=5)
     engine = TradingEngine(broker, store, settings, FakeNotifier())
     assert engine.next_wait(1_000_020.0) == 5                      # no running bots: regular poll
-    m1 = store.set_enabled(store.create(BotSettings(strategy="candle_chase", timeframe="M1")).id, True)
+    m1 = store.set_enabled(store.create(BotSettings(strategy="t_candle", timeframe="M1")).id, True)
     t = 60 * 100_000                                                 # a minute boundary
     engine._last_bar[m1.id] = pd.Timestamp(t - 60, unit="s", tz="UTC")   # has seen the candle closing at t
     assert engine.next_wait(t + 57.0) == pytest.approx(3.15)        # wakes 0.15 s after the next close, not 5 s
@@ -712,3 +644,149 @@ def test_engine_wakes_right_after_candle_close(tmp_path):
     engine._last_bar[m1.id] = pd.Timestamp(t, unit="s", tz="UTC")
     assert engine.next_wait(t + 60.4) == 5
     assert engine.next_wait(t + 66.5) == 5                          # gave up fast checks after the window
+
+
+def test_t_candle_exit_at_candle_close_can_be_turned_off(tmp_path):
+    from datetime import timedelta
+    from app.models import resolve_stops
+    on, off = create_strategy("t_candle"), create_strategy("t_candle", {"exit_at_candle_close": False})
+    assert on.exit_at_bar_close and not off.exit_at_bar_close
+    assert not create_strategy("t_candle", {"exit_at_candle_close": "false"}).exit_at_bar_close
+    # backtest: with the exit off, trades last until SL / trailing / opposite candle, often several candles
+    cfg = BacktestConfig(spread_pips=0.5, pip_value_per_lot=10.0, lots=0.1, stop_mode="money", sl_money=5,
+                         trail_start_money=7, trail_lock_money=5, trail_step_money=2)
+    trades = run_backtest(synthetic_bars(3000, freq="1min"), off, cfg)["trades"]
+    assert "candle close" not in {t["reason"] for t in trades}
+    assert any(t["entry_time"] != t["exit_time"] for t in trades)
+    # engine: the trade is not closed when its candle ends
+    broker = PaperBroker(spread_pips=0.0)
+    store = BotStore(tmp_path / "bots.json")
+    engine = TradingEngine(broker, store, Settings("paper", None, "", "", None, "", 1, tmp_path, 50, 5), FakeNotifier())
+    info = broker.symbol_info("EURUSD")
+    bot = store.create(BotSettings(strategy="t_candle", params={"exit_at_candle_close": False},
+                                   **{k: v for k, v in off.bot_defaults.items()}))
+    rbot = resolve_stops(bot, info.pip_value_per_lot)
+    engine.open_trade(rbot, Side.BUY, info)
+    [p] = broker.positions(magic=bot.magic)
+    p.open_time -= timedelta(minutes=2)
+    engine.manage_exits(rbot, info, create_strategy(bot.strategy, bot.params))
+    assert len(broker.positions(magic=bot.magic)) == 1
+
+
+def test_market_strategy_endpoint_for_chart(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("BROKER", "paper")
+    monkeypatch.setenv("API_KEY", "k")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "")
+    from app.config import get_settings
+    get_settings.cache_clear()
+    import importlib
+    import app.main as main
+    importlib.reload(main)
+    from fastapi.testclient import TestClient
+    with TestClient(main.app) as c:
+        h = {"X-API-Key": "k"}
+        d = c.get("/api/market/EURUSD/strategy?strategy=sma_cross&timeframe=M15&bars=500", headers=h).json()
+        assert len(d["t"]) == 500 and set(d["overlays"]) == {"SMA 20", "SMA 50"}
+        assert all(len(v) == 500 for v in d["overlays"].values())
+        assert not d["sets_own_stops"] and all(s["t"] in d["t"] and "sl" not in s for s in d["signals"])
+        lv = c.get("/api/market/EURUSD/strategy?strategy=t_levels&timeframe=M1&bars=300", headers=h).json()
+        assert lv["sets_own_stops"] and lv["signals"] and all(s["sl"] < s["price"] < s["tp"] for s in lv["signals"])
+        chart = c.get("/api/market/EURUSD/chart?timeframe=M15&bars=500", headers=h).json()
+        assert set(d["t"]) <= set(chart["bars"]["t"])
+        assert c.get("/api/market/EURUSD/strategy?strategy=t_candle&timeframe=H1", headers=h).status_code == 400
+        assert c.get("/api/market/EURUSD/strategy?strategy=nope", headers=h).status_code == 400
+    get_settings.cache_clear()
+
+
+def test_history_start_hides_older_trades(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    broker = PaperBroker(spread_pips=0.0)
+    store = BotStore(tmp_path / "bots.json")
+    settings = Settings("paper", None, "", "", None, "", 1, tmp_path, 50, 5)
+    broker.market_order("EURUSD", Side.BUY, 0.1, None, None, 0)
+    broker.close_position(broker.positions()[0])
+    since = datetime.now(timezone.utc) - timedelta(days=1)
+    assert len(TradingEngine(broker, store, settings, FakeNotifier()).broker.history(since)) == 1
+    (tmp_path / "history_start.txt").write_text((datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat())
+    broker2 = PaperBroker(spread_pips=0.0)
+    broker2.market_order("EURUSD", Side.BUY, 0.1, None, None, 0)
+    broker2.close_position(broker2.positions()[0])
+    assert TradingEngine(broker2, store, settings, FakeNotifier()).broker.history(since) == []
+
+
+def test_amtbl_rules_scores_and_no_lookahead():
+    df = synthetic_bars(12000, seed=3)
+    df["volume"] = np.random.default_rng(1).integers(50, 500, len(df)).astype(float)
+    s = create_strategy("amtbl", {"d1_sma": 50})
+    o = s.generate_orders(df)
+    hits = o[o["signal"] != 0]
+    assert len(hits) > 20 and set(hits["engine"]) <= {"trend", "range"}
+    assert (hits["score"] >= 70).all() and (hits["score"] <= 100).all()
+    c = df["close"].reindex(hits.index)
+    buy = hits["signal"] > 0
+    assert ((hits.sl < c) & (c < hits.tp))[buy].all() and ((hits.sl > c) & (c > hits.tp))[~buy].all()
+    risk = (c - hits.sl).abs()
+    trend, rng = hits["engine"] == "trend", hits["engine"] == "range"
+    assert np.allclose((hits.tp - c).abs()[rng], 2 * risk[rng]) and np.allclose((hits.tp - c).abs()[trend], 4 * risk[trend])
+    no_tp = create_strategy("amtbl", {"d1_sma": 50, "trend_rr": 0}).generate_orders(df)
+    assert no_tp.loc[no_tp.engine == "trend", "tp"].isna().all() and no_tp.loc[no_tp.engine == "range", "tp"].notna().all()
+    # a signal never depends on later candles: cutting the data at any point gives the same decisions up to there
+    for cut in (8000, 9500, 11000):
+        part = s.generate_orders(df.iloc[:cut])
+        pd.testing.assert_series_equal(part["signal"], o["signal"].iloc[:cut])
+    r = run_backtest(df, s, BacktestConfig(spread_pips=0.5))
+    assert r["stats"]["trades"] > 10
+    assert (create_strategy("amtbl", {"d1_sma": 50, "engines": "trend"}).generate_orders(df)["engine"]
+            .isin(["trend", ""])).all()
+    assert s.explain_state(df, 0.0001) and "Not enough history" in s.explain_state(df.iloc[:2000], 0.0001)[0]
+    with pytest.raises(ValueError):
+        create_strategy("amtbl", {"adx_range": 30, "adx_trend": 25})
+
+
+def test_atr_trailing_settings_backtest_and_engine(tmp_path):
+    from app.models import atr_trail
+    from app.indicators import atr
+    b = BotSettings(trail_atr=2.0, trail_atr_start=1.0, trail_pips=15)
+    r = atr_trail(b, 0.0010, 0.0001)                                   # ATR 10 pips
+    assert (r.trail_pips, r.trail_activation_pips, r.trail_step_pips) == (20, 10, 1)
+    assert atr_trail(b, None, 0.0001).trail_pips is None               # no ATR yet: no trailing
+    assert atr_trail(BotSettings(trail_pips=15), 0.001, 0.0001).trail_pips == 15   # off: untouched
+    with pytest.raises(ValueError):
+        BotSettings(trail_atr=0)
+
+    # backtest: a steady rally then a drop; the ATR trail locks profit, the fixed TP is never reached
+    n = 120
+    idx = pd.date_range("2026-12-01", periods=n, freq="15min", tz="UTC")
+    close = np.concatenate([np.linspace(1.1000, 1.1200, 80), np.linspace(1.1200, 1.1050, 40)])
+    df = pd.DataFrame({"open": np.r_[close[0], close[:-1]], "close": close}, index=idx)
+    df["high"], df["low"] = df[["open", "close"]].max(axis=1) + 0.0002, df[["open", "close"]].min(axis=1) - 0.0002
+
+    class FirstBarBuy(AlwaysBuy):
+        name = "first_bar_buy_test"
+
+        def generate_signals(self, d):
+            return pd.Series([1] + [0] * (len(d) - 1), index=d.index)
+    cfg = BacktestConfig(sl_pips=50, tp_pips=1000, trail_pips=None, spread_pips=0, trail_atr=2.0, trail_atr_start=1.0)
+    [t] = run_backtest(df, FirstBarBuy(), cfg)["trades"]
+    assert t["reason"] == "sl" and t["pips"] > 100                    # trailed SL hit far in profit
+    plain = run_backtest(df, FirstBarBuy(), BacktestConfig(sl_pips=50, tp_pips=1000, trail_pips=None, spread_pips=0))
+    assert plain["trades"][0]["pips"] < t["pips"]
+
+    # engine: the SL follows 2 x ATR behind the price once 1 ATR in profit
+    broker = PaperBroker(spread_pips=0.0)
+    store = BotStore(tmp_path / "bots.json")
+    engine = TradingEngine(broker, store, Settings("paper", None, "", "", None, "", 1, tmp_path, 50, 5), FakeNotifier())
+    info = broker.symbol_info("EURUSD")
+    bot = store.create(BotSettings(symbol="EURUSD", timeframe="M15", sl_pips=50, tp_pips=None, trail_pips=None,
+                                   trail_atr=2.0, trail_atr_start=1.0))
+    a = float(atr(broker.get_bars("EURUSD", "M15", 100), 14).iloc[-1])
+    rbot = engine._resolve(bot, info)
+    assert rbot.trail_pips == pytest.approx(2 * a / info.pip, abs=0.01)
+    px = broker.get_tick("EURUSD").ask
+    engine.open_trade(rbot, Side.BUY, info)
+    [p] = broker.positions(magic=bot.magic)
+    broker._last_price["EURUSD"] = p.open_price + 3 * a                 # 3 ATR in profit
+    engine.manage_trailing(rbot, info)
+    [p] = broker.positions(magic=bot.magic)
+    assert p.sl == pytest.approx(p.open_price + 1 * a, abs=2 * info.pip)

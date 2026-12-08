@@ -7,7 +7,9 @@
               cross: "#8c959f", abs: "#bf8700", exh: "#8250df", liq: "#0969da", ssl: "#bf3989", swept: "#8c959f",
               bid: "#1a7f37", ask: "#cf222e", poc: "#0969da", va: "rgba(9,105,218,.07)", colBg: "#f6f8fa" };
   const TFS = ["M1", "M5", "M15", "M30", "H1", "H4", "D1"];
-  const LAYERS = [["liq", "Liquidity", C.liq], ["abs", "Absorption", C.abs], ["exh", "Exhaustion", C.exh],
+  const Z = { sup: "#1a7f37", res: "#cf222e", dem: "#0a7f8c", sply: "#bc4c00" };
+  const LAYERS = [["liq", "Liquidity zones", C.liq], ["sr", "Support / resistance", Z.sup], ["sd", "Demand / supply", Z.dem],
+                  ["abs", "Absorption", C.abs], ["exh", "Exhaustion", C.exh],
                   ["walls", "Liquidity walls", C.ask], ["prof", "Volume profile", "#6e7781"], ["book", "Order book", C.bid]];
   const AX = 74, TOP = 22, VOL_H = 78, TIME_H = 22, GAP = 6, MIN_N = 20, POLL_MS = 2000;
   const W_AVG = 20;                                        // bars in the volume / range averages
@@ -20,6 +22,11 @@
   if (!TFS.includes(tf)) tf = "M15";
   let nbars = [300, 1000, 2000, 5000].includes(+get("nbars")) ? +get("nbars") : 1000;
   const on = Object.fromEntries(LAYERS.map(([k]) => [k, get("layer." + k) !== "0"]));
+
+  // strategy applied to the chart: its lines (EMA, SMA, levels, ...) and BUY / SELL signals with SL / TP
+  const OV_COLS = ["#1f4fd8", "#d4a017", "#8250df", "#0a7f8c", "#bf3989", "#57606a", "#fb8500"];
+  let strat = qs.get("strategy") ?? get("strategy") ?? "", strategies = [];
+  let SD = null, sKey = "", sSeq = 0, sErr = "";
 
   let D = null, B = null, A = null, seq = 0, timer = null, mouse = null, drag = null, navDrag = null, raf = 0;
   let pinned = true, lastEvSig = "", lastErr = "";
@@ -39,6 +46,59 @@
     return el("label", { class: "chip", title: "Show / hide " + label.toLowerCase() }, box, el("i", { style: "background:" + col }), label);
   }));
   $("#nbars").onchange = e => { nbars = +e.target.value; put("nbars", nbars); load(true); };
+  $("#strat").onchange = e => { strat = e.target.value; put("strategy", strat); SD = null; sKey = ""; sErr = "";
+    history.replaceState(null, "", url()); loadStrategy(); };
+  api("/api/strategies").then(list => {
+    strategies = list || [];
+    $("#strat").append(...strategies.map(s => el("option", { value: s.name, title: s.description }, s.name)));
+    if (strat && !strategies.some(s => s.name === strat)) strat = "";
+    $("#strat").value = strat;
+    loadStrategy();
+  }).catch(() => {});
+  const url = () => `/chart?symbol=${encodeURIComponent(sym)}&tf=${tf}` + (strat ? `&strategy=${encodeURIComponent(strat)}` : "");
+
+  // strategy overlay: fetched again only when the symbol, timeframe, history or the newest candle changes
+  async function loadStrategy() {
+    if (!strat || !B || !len()) { if (!strat) { SD = null; sErr = ""; } renderStrat(); draw(); renderEvents(); return; }
+    const key = `${sym}|${tf}|${nbars}|${strat}|${B.t[len() - 1]}`;
+    if (key === sKey) return;
+    sKey = key;
+    const my = ++sSeq;
+    try {
+      const d = await api(`/api/market/${encodeURIComponent(sym)}/strategy?strategy=${encodeURIComponent(strat)}&timeframe=${tf}&bars=${nbars}`);
+      if (my !== sSeq) return;
+      d.at = new Map(d.t.map((t, k) => [t, k]));
+      SD = d; sErr = "";
+    } catch (e) {
+      if (my !== sSeq) return;
+      SD = null; sErr = e.message; sKey = "";
+    }
+    lastEvSig = "";
+    renderStrat(); draw(); renderEvents();
+  }
+  const sIdx = t => { const m = new Map(); B.t.forEach((x, i) => m.set(x, i)); return m; };
+  let barIdx = { k: "", m: null };
+  const idxOf = t => { const k = `${len()}|${B.t[0]}|${B.t[len() - 1]}`; if (barIdx.k !== k) barIdx = { k, m: sIdx() }; return barIdx.m.get(t); };
+  const sigs = () => (SD ? SD.signals.map(s => ({ ...s, i: idxOf(s.t) })).filter(s => s.i != null) : []);
+
+  function renderStrat() {
+    const box = $("#stratBox");
+    if (!strat) { box.hidden = true; return; }
+    box.hidden = false;
+    box.classList.toggle("err", !!sErr);
+    if (sErr) { box.replaceChildren(`${strat}: ${sErr}`); return; }
+    if (!SD) { box.replaceChildren(`Loading ${strat}…`); return; }
+    const all = sigs(), e = view.s + view.n, vis = all.filter(s => s.i >= view.s && s.i < e);
+    const nb = vis.filter(s => s.side === "buy").length;
+    box.replaceChildren(
+      el("div", { class: "sb-head" }, `Strategy: ${SD.strategy}`,
+        ...Object.keys(SD.overlays).map((k, j) => el("span", {}, el("i", { style: "background:" + OV_COLS[j % OV_COLS.length] }), k)),
+        el("span", {}, `${vis.length} signals in view (${nb} buy, ${vis.length - nb} sell)`),
+        SD.sets_own_stops ? el("span", {}, "dashed lines = the signal's SL (red) and TP (green)") : "",
+        el("a", { href: `/strategies?s=${encodeURIComponent(SD.strategy)}` }, "Strategy details →")),
+      el("ul", {}, ...(SD.state || []).map(t => el("li", {}, t)),
+        el("li", {}, "A signal is decided on the close of the marked candle; a bot would enter at the next candle's open.")));
+  }
   $("#symForm").onsubmit = e => {
     e.preventDefault();
     const v = $("#symbol").value.trim();
@@ -51,7 +111,8 @@
     const my = ++seq;
     clearTimeout(timer);
     if (reset) { msg("Loading " + sym + " " + tf + "…"); lastEvSig = ""; }
-    history.replaceState(null, "", `/chart?symbol=${encodeURIComponent(sym)}&tf=${tf}`);
+    history.replaceState(null, "", url());
+    if (reset) { SD = null; sKey = ""; sErr = ""; }
     try {
       const d = await api(`/api/market/${encodeURIComponent(sym)}/chart?timeframe=${tf}&bars=${nbars}`);
       if (my !== seq) return;
@@ -66,6 +127,7 @@
       lastErr = "";
       msg(n ? "" : "No candles for " + sym + " " + tf);
       renderTop(); draw(); renderEvents(); renderBook();
+      if (strat) loadStrategy();
     } catch (e) {
       if (my !== seq) return;
       if (reset || !D) { D = B = A = null; msg(e.message, true); renderTop(); renderBook(); draw(); }
@@ -161,8 +223,65 @@
       const med = sizes[Math.floor(sizes.length / 2)] || 0;
       walls = book.filter(x => med > 0 && x.volume >= 3 * med).sort((a, b) => b.volume - a.volume).slice(0, 6);
     }
+    const srZ = srZones(b, ranges, d), sdZ = sdZones(b, avgR, events);
     events.sort((a, b) => a.i - b.i);
-    return { avgV, avgR, events, pools, walls, tol };
+    return { avgV, avgR, events, pools, walls, tol, sr: srZ, sd: sdZ };
+  }
+
+  // support / resistance zones: swing highs and lows (5 candles each side) that cluster at about the same price.
+  // A zone below the price is support, above it resistance (a broken one flips role). Strongest = most touches.
+  function srZones(b, ranges, d) {
+    const n = b.t.length, { h, l, c } = b, K = 5;
+    const med = ranges[Math.floor(ranges.length / 2)] || d.pip;
+    const tol = Math.max(med * 0.8, d.pip);
+    const zones = [];
+    for (let i = K; i < n - K - 1; i++) {
+      let isH = true, isL = true;
+      for (let k = 1; k <= K; k++) {
+        if (!(h[i] >= h[i - k] && h[i] >= h[i + k])) isH = false;
+        if (!(l[i] <= l[i - k] && l[i] <= l[i + k])) isL = false;
+      }
+      for (const [ok, px] of [[isH, h[i]], [isL, l[i]]]) {
+        if (!ok) continue;
+        const z = zones.find(z => px >= z.lo - tol && px <= z.hi + tol && (z.hi - z.lo) < 2.5 * tol);
+        if (z) { z.lo = Math.min(z.lo, px); z.hi = Math.max(z.hi, px); z.touches.push(i); z.last = i; }
+        else zones.push({ lo: px, hi: px, touches: [i], start: i, last: i });
+      }
+    }
+    const px = c[n - 1], pad = tol * 0.25;
+    const strong = zones.filter(z => z.touches.length >= 2).map(z => ({ ...z, lo: z.lo - pad, hi: z.hi + pad }));
+    strong.forEach(z => { z.kind = z.lo > px ? "res" : z.hi < px ? "sup" : "at"; });
+    const near = (arr, f) => arr.sort(f).slice(0, 4);
+    return [...near(strong.filter(z => z.kind === "sup"), (a, b) => b.hi - a.hi),
+            ...near(strong.filter(z => z.kind === "res"), (a, b) => a.lo - b.lo),
+            ...strong.filter(z => z.kind === "at")];
+  }
+
+  // demand / supply zones: the base candle right before an impulsive move (body >= 60% of a range >= 1.8x average).
+  // Demand = base low to base body top before a strong rally; supply = base high to base body bottom before a strong
+  // drop. A zone is fresh until price returns to it (tested), and gone once a candle closes through it.
+  function sdZones(b, avgR, events) {
+    const n = b.t.length, { o, h, l, c } = b, out = [];
+    for (let i = W_AVG; i < n - 1; i++) {
+      const r = h[i] - l[i], body = Math.abs(c[i] - o[i]);
+      if (!avgR[i] || r < 1.8 * avgR[i] || body < 0.6 * r) continue;
+      const k = i - 1, up = c[i] > o[i];
+      let lo = up ? l[k] : Math.min(o[k], c[k]), hi = up ? Math.max(o[k], c[k]) : h[k];
+      if (hi - lo < avgR[i] * 0.15) { lo = l[k]; hi = h[k]; }
+      if (out.some(z => z.kind === (up ? "dem" : "sply") && z.end == null && lo <= z.hi && hi >= z.lo)) continue;
+      const z = { kind: up ? "dem" : "sply", lo, hi, start: k, impulse: i, tests: 0, end: null };
+      for (let j = i + 1; j < n; j++) {
+        if (up ? c[j] < lo : c[j] > hi) { z.end = j; break; }
+        if (j > i + 1 && (up ? l[j] <= hi : h[j] >= lo) && !(up ? l[j - 1] <= hi : h[j - 1] >= lo)) z.tests++;
+      }
+      out.push(z);
+      events.push({ i, type: "zone", side: up ? "buy" : "sell", price: up ? hi : lo,
+        text: `${up ? "Demand" : "Supply"} zone ${fmt(lo)}–${fmt(hi)} left behind by a ${(r / avgR[i]).toFixed(1)}× range candle` +
+              (z.end != null ? ` · broken ${fmtTime(b.t[z.end], true)}` : z.tests ? ` · tested ${z.tests}×` : " · fresh") });
+    }
+    // keep the zones still standing (the 6 newest of each kind) and the ones broken recently
+    const live = k => out.filter(z => z.kind === k && z.end == null).slice(-6);
+    return [...live("dem"), ...live("sply"), ...out.filter(z => z.end != null).slice(-8)];
   }
 
   let profCache = { key: "", p: null };
@@ -320,6 +439,35 @@
       });
     }
 
+    // support / resistance and demand / supply zones (behind the candles)
+    const band = (x0, x1, lo, hi, fill, stroke, dash) => {
+      const y0 = Math.max(g.mainT, S.y(hi)), y1 = Math.min(g.mainB, S.y(lo));
+      if (y1 <= g.mainT || y0 >= g.mainB || x1 <= x0) return null;
+      ctx.fillStyle = fill; ctx.fillRect(x0, y0, x1 - x0, Math.max(2, y1 - y0));
+      if (stroke) { ctx.strokeStyle = stroke; ctx.setLineDash(dash || []); ctx.strokeRect(x0 + .5, y0 + .5, x1 - x0 - 1, Math.max(2, y1 - y0) - 1); ctx.setLineDash([]); }
+      return [y0, y1];
+    };
+    const zLabels = [];
+    const zTag = (x, y, text, col, align) => {
+      if (zLabels.some(u => Math.abs(u - y) < 13)) return;
+      zLabels.push(y); tag(ctx, x, y, text, col, align, "middle");
+    };
+    if (on.sr) A.sr.forEach(z => {
+      const col = z.kind === "res" ? Z.res : z.kind === "sup" ? Z.sup : "#57606a";
+      const xa = Math.max(0, X(z.start) - bw / 2);
+      const yy = band(xa, g.x1, z.lo, z.hi, z.kind === "res" ? "rgba(207,34,46,.10)" : z.kind === "sup" ? "rgba(26,127,55,.11)" : "rgba(87,96,106,.10)", col + "88", [2, 3]);
+      if (yy) zTag(g.x1 - 4, (yy[0] + yy[1]) / 2, `${z.kind === "res" ? "Resistance" : z.kind === "sup" ? "Support" : "S/R at price"} ×${z.touches.length}`, col, "right");
+    });
+    if (on.sd) A.sd.forEach(z => {
+      if (z.end != null && z.end < view.s) return;
+      const col = z.kind === "dem" ? Z.dem : Z.sply, broken = z.end != null;
+      const xa = Math.max(0, X(z.start) - bw / 2), xb = broken ? Math.min(g.x1, X(z.end)) : g.x1;
+      const fill = z.kind === "dem" ? `rgba(10,127,140,${broken ? .07 : .2})` : `rgba(188,76,0,${broken ? .07 : .18})`;
+      const yy = band(xa, xb, z.lo, z.hi, fill, broken ? null : col, []);
+      if (yy && !broken && xa < g.x1 - 60) zTag(Math.max(xa + 4, 4), (yy[0] + yy[1]) / 2,
+        `${z.kind === "dem" ? "Demand" : "Supply"} ${z.tests ? "tested " + z.tests + "×" : "fresh"}`, col, "left");
+    });
+
     // liquidity pools
     if (on.liq) {
       const singles = { high: 0, low: 0 }, usedY = [];
@@ -332,6 +480,11 @@
         if (y < g.mainT || y > g.mainB) return;
         const xa = Math.max(0, X(p.start)), xb = p.end != null ? Math.min(g.x1, X(p.end)) : g.x1;
         const col = p.end != null ? C.swept : p.side === "high" ? C.liq : C.ssl;
+        if (strong && p.end == null) {     // the zone where the resting stops sit
+          const half = A.tol * 0.6, y0 = S.y(p.price + half), y1 = S.y(p.price - half);
+          ctx.fillStyle = p.side === "high" ? "rgba(9,105,218,.10)" : "rgba(191,57,137,.10)";
+          ctx.fillRect(xa, y0, xb - xa, Math.max(3, y1 - y0));
+        }
         ctx.strokeStyle = col; ctx.lineWidth = strong ? 1.6 : 1;
         ctx.globalAlpha = strong ? 1 : .55;
         ctx.setLineDash(p.end != null ? [] : [6, 4]);
@@ -362,6 +515,41 @@
       ctx.globalAlpha = i === len() - 1 ? .65 : 1;
       ctx.fillRect(x - cw / 2, y0, cw, Math.max(1, y1 - y0));
       ctx.globalAlpha = 1;
+    }
+
+    // strategy lines + signals
+    if (SD) {
+      ctx.save();
+      ctx.beginPath(); ctx.rect(0, g.mainT - 4, g.x1, g.mainB - g.mainT + 8); ctx.clip();
+      Object.values(SD.overlays).forEach((vals, j) => {
+        ctx.strokeStyle = OV_COLS[j % OV_COLS.length]; ctx.lineWidth = 1.8; ctx.beginPath();
+        let pen = false;
+        SD.t.forEach((t, k) => {
+          const i = idxOf(t), v = vals[k];
+          if (i == null || v == null || i < view.s - 1 || i > e) { pen = false; return; }
+          const x = X(i);
+          pen ? ctx.lineTo(x, S.y(v)) : ctx.moveTo(x, S.y(v));
+          pen = true;
+        });
+        ctx.stroke();
+      });
+      ctx.lineWidth = 1;
+      sigs().forEach(s => {
+        if (s.i < view.s - 12 || s.i >= e) return;
+        const x = X(s.i), buy = s.side === "buy", col = buy ? C.up : C.down;
+        if (s.sl != null || s.tp != null) {
+          const xb = Math.min(g.x1, X(Math.min(s.i + 10, len() - 1)) + bw / 2);
+          ctx.setLineDash([4, 3]);
+          if (s.sl != null) { ctx.strokeStyle = C.down; line(ctx, x, S.y(s.sl), xb, S.y(s.sl)); }
+          if (s.tp != null) { ctx.strokeStyle = C.up; line(ctx, x, S.y(s.tp), xb, S.y(s.tp)); }
+          ctx.setLineDash([]);
+        }
+        if (s.i < view.s) return;
+        const y = buy ? S.y(B.l[s.i]) + 10 : S.y(B.h[s.i]) - 10;
+        tri(ctx, x, y, 6, col, !buy);
+        tag(ctx, x, buy ? y + 8 : y - 8, buy ? "BUY" : "SELL", col, "center", buy ? "top" : "bottom");
+      });
+      ctx.restore();
     }
 
     // volume panel
@@ -486,6 +674,8 @@
         `O ${fmt(B.o[i])}   H ${fmt(B.h[i])}`, `L ${fmt(B.l[i])}   C ${fmt(B.c[i])}`,
         `Volume ${fmtVol(B.v[i])}` + (A.avgV[i] ? ` (${(B.v[i] / A.avgV[i]).toFixed(1)}× avg)` : "")];
       A.events.filter(ev => ev.i === i && shown(ev)).forEach(ev => lines.push("• " + label(ev)));
+      sigs().filter(s => s.i === i).forEach(s => lines.push(`• ${SD.strategy}: ${s.side.toUpperCase()} signal` +
+        (s.sl != null ? ` · SL ${fmt(s.sl)}` : "") + (s.tp != null ? ` · TP ${fmt(s.tp)}` : "")));
       tooltip(ctx, g, X(i), mouse.y, lines);
     }
   }
@@ -576,20 +766,26 @@
   }
 
   // ------------------------------------------------------------------ events table + order book summary
-  const NAMES = { abs: "Absorption", exh: "Exhaustion", sweep: "Liquidity sweep", break: "Liquidity break" };
-  const shown = ev => (ev.type === "abs" && on.abs) || (ev.type === "exh" && on.exh) || ((ev.type === "sweep" || ev.type === "break") && on.liq);
-  const label = ev => `${NAMES[ev.type]} (${ev.side === "buy" ? "bullish" : "bearish"})`;
+  const NAMES = { abs: "Absorption", exh: "Exhaustion", sweep: "Liquidity sweep", break: "Liquidity break", sig: "Strategy signal",
+                  zone: "Demand / supply zone" };
+  const shown = ev => (ev.type === "abs" && on.abs) || (ev.type === "exh" && on.exh) || ((ev.type === "sweep" || ev.type === "break") && on.liq)
+                      || (ev.type === "zone" && on.sd);
+  const label = ev => ev.type === "zone" ? (ev.side === "buy" ? "Demand zone formed" : "Supply zone formed")
+                                         : `${NAMES[ev.type]} (${ev.side === "buy" ? "bullish" : "bearish"})`;
   function renderEvents() {
     if (!B || !A) { $("#events").replaceChildren(); $("#evCount").textContent = ""; return; }
     const e = view.s + view.n;
-    const list = A.events.filter(ev => ev.i >= view.s && ev.i < e && shown(ev)).reverse();
-    const sig = `${view.s}|${view.n}|${len()}|${B.t[len() - 1]}|${list.length}|${list[0]?.i}|${Object.values(on).join()}`;
+    const sList = sigs().filter(s => s.i >= view.s && s.i < e).map(s => ({ i: s.i, type: "sig", side: s.side, price: s.price,
+      text: `${SD.strategy} ${s.side.toUpperCase()} on this candle's close` +
+            (s.sl != null ? ` · SL ${fmt(s.sl)}` : "") + (s.tp != null ? ` · TP ${fmt(s.tp)}` : "") }));
+    const list = [...A.events.filter(ev => ev.i >= view.s && ev.i < e && shown(ev)), ...sList].sort((a, b) => b.i - a.i);
+    const sig = `${view.s}|${view.n}|${len()}|${B.t[len() - 1]}|${list.length}|${list[0]?.i}|${Object.values(on).join()}|${sKey}|${sList.length}`;
     if (sig === lastEvSig) return;
     lastEvSig = sig;
     $("#evCount").textContent = `· ${list.length}`;
     table($("#events"), ["Time", "Event", "Direction", "Price", "Detail"], list.map(ev => el("tr", {},
-      el("td", { "data-sort": B.t[ev.i] }, fmtTime(B.t[ev.i], true)), el("td", {}, NAMES[ev.type]),
-      el("td", { class: ev.side === "buy" ? "ev-buy" : "ev-sell" }, ev.side === "buy" ? "Bullish" : "Bearish"),
+      el("td", { "data-sort": B.t[ev.i] }, fmtTime(B.t[ev.i], true)), el("td", {}, ev.type === "zone" ? (ev.side === "buy" ? "Demand zone" : "Supply zone") : NAMES[ev.type]),
+      el("td", { class: ev.side === "buy" ? "ev-buy" : "ev-sell" }, ev.type === "sig" ? ev.side.toUpperCase() : ev.type === "zone" ? (ev.side === "buy" ? "Demand" : "Supply") : ev.side === "buy" ? "Bullish" : "Bearish"),
       el("td", {}, fmt(ev.price)), el("td", {}, ev.text))));
     if (!list.length) $("#events").append(el("tr", {}, el("td", { colspan: 5, class: "muted empty" },
       "Nothing detected in the visible range. Widen it with the slider, or switch timeframe.")));
@@ -623,7 +819,7 @@
   }
 
   // ------------------------------------------------------------------ interaction: chart
-  const after = () => { setPinned(); renderRange(); draw(); renderEvents(); };
+  const after = () => { setPinned(); renderRange(); draw(); renderEvents(); if (SD) renderStrat(); };
   cv.addEventListener("wheel", ev => {
     if (!B) return;
     ev.preventDefault();

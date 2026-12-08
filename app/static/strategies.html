@@ -33,6 +33,9 @@
   .name-auto:empty { display:none; }
   .name-auto a { cursor:pointer; }
   .edit-banner { background:var(--accent-subtle); border:1px solid #54aeff66; border-radius:var(--radius); padding:6px 12px; margin-bottom:12px; font-size:13px; }
+  .param-switches { display:flex; gap:8px 18px; flex-wrap:wrap; margin-top:10px; }
+  .param-switches label.param-switch { flex-direction:row !important; display:inline-flex; align-items:center; gap:6px;
+    font-weight:600; cursor:pointer; }
   form[data-stops="money"] .stop-pips, form:not([data-stops="money"]) .stop-money { display: none; }
 </style>
 <link rel="stylesheet" href="/static/datatable.css?v=15">
@@ -79,6 +82,8 @@
         <label class="stop-money">Trail start $ <input name="trail_start_money" type="number" step="0.01" min="0.01" placeholder="off" title="Open profit that starts the trailing stop; empty = no trailing"></label>
         <label class="stop-money">Trail lock $ <input name="trail_lock_money" type="number" step="0.01" min="0" value="0" title="Profit the SL locks in when trailing starts (below Trail start $)"></label>
         <label class="stop-money">Trail step $ <input name="trail_step_money" type="number" step="0.01" min="0" value="0" title="After trailing starts, each further move of this much profit moves the SL by the same amount"></label>
+        <label title="ATR trailing, works in pips or $ mode and replaces the trailing above: once profit reaches the start, the SL follows this many ATR(14) of the bot's timeframe behind the price. Empty = off">Trail ATR × <input name="trail_atr" type="number" step="0.1" min="0.1" max="20" placeholder="off"></label>
+        <label title="ATR trailing starts after this many ATR(14) of profit">ATR trail start <input name="trail_atr_start" type="number" step="0.1" min="0" max="20" value="1"></label>
         <label>Max positions <input name="max_positions" type="number" value="1"></label>
         <label>Close on opposite <select name="close_on_opposite"><option value="true">Yes</option><option value="false">No</option></select></label>
         <label>Trading hours (UTC) <input name="trade_hours" placeholder="any time, e.g. 07:00-20:00"></label>
@@ -141,6 +146,8 @@
         <label class="stop-money">Trail start $ <input name="trail_start_money" type="number" step="0.01" min="0.01" placeholder="off" title="Open profit that starts the trailing stop; empty = no trailing"></label>
         <label class="stop-money">Trail lock $ <input name="trail_lock_money" type="number" step="0.01" min="0" value="0" title="Profit the SL locks in when trailing starts (below Trail start $)"></label>
         <label class="stop-money">Trail step $ <input name="trail_step_money" type="number" step="0.01" min="0" value="0" title="After trailing starts, each further move of this much profit moves the SL by the same amount"></label>
+        <label title="ATR trailing, works in pips or $ mode and replaces the trailing above: once profit reaches the start, the SL follows this many ATR(14) of the bot's timeframe behind the price. Empty = off">Trail ATR × <input name="trail_atr" type="number" step="0.1" min="0.1" max="20" placeholder="off"></label>
+        <label title="ATR trailing starts after this many ATR(14) of profit">ATR trail start <input name="trail_atr_start" type="number" step="0.1" min="0" max="20" value="1"></label>
         <label>Spread pips <input name="spread_pips" type="number" step="0.1" placeholder="live spread"></label>
         <label>Commission pips <input name="commission_pips" type="number" step="0.1" value="0"></label>
         <label>Lots <input name="lots" type="number" step="0.01" value="1"></label>
@@ -158,14 +165,41 @@
   </section>
 </main>
 
-<script src="/static/common.js?v=16"></script>
+<script src="/static/common.js?v=17"></script>
 <script src="/static/recs.js?v=13"></script>
 <script>
 const bf = $("#botForm"), btf = $("#btForm");
+// On/off strategy settings (boolean params) as checkboxes, kept in
+// step with the params JSON box (either one can be edited).
+function paramSwitches(f) {
+  let box = f.querySelector(".param-switches");
+  if (!box) { box = el("div", { class: "param-switches" }); f.elements.params.closest("label").before(box); }
+  const s = (typeof strategies !== "undefined" ? strategies : []).find(x => x.name === f.elements.strategy.value);
+  let p;
+  try { p = JSON.parse(f.elements.params.value || "{}"); } catch { return; }    // invalid JSON: leave the switches
+  const keys = Object.entries(s?.default_params || {}).filter(([, v]) => typeof v === "boolean").map(([k]) => k);
+  const human = k => k.replace(/_/g, " ").replace(/^./, c => c.toUpperCase());
+  box.replaceChildren(...keys.map(k => {
+    const cb = el("input", { type: "checkbox" });
+    cb.checked = p[k] ?? s.default_params[k];
+    cb.onchange = () => {
+      let q = {};
+      try { q = JSON.parse(f.elements.params.value || "{}"); } catch { /* replaced below */ }
+      q[k] = cb.checked;
+      f.elements.params.value = JSON.stringify(q);
+      f.dispatchEvent(new Event("change"));
+    };
+    return el("label", { class: "param-switch", title: s.param_info?.[k] || "" }, cb, human(k));
+  }));
+  box.hidden = !keys.length;
+}
+
 // "Stops in": show the pip fields or the $ fields (also after values are filled in by code: forms fire "change")
 for (const f of [bf, btf]) {
   const sync = () => { f.dataset.stops = f.elements.stop_mode.value; };
   f.addEventListener("change", sync); f.addEventListener("input", sync); sync();
+  f.addEventListener("change", () => paramSwitches(f));
+  f.addEventListener("input", e => { if (e.target.name === "params") paramSwitches(f); });
 }
 const params = new URLSearchParams(location.search);
 let editingId = null, current = null, bots = [];
@@ -240,7 +274,7 @@ function selectStrategy(name, { keepParams = false } = {}) {
     if (s.timeframes && !s.timeframes.includes(f.elements.timeframe.value)) f.elements.timeframe.value = s.timeframes[0];
   }
   if (s.sets_own_stops) btf.elements.close_on_opposite.value = "false";
-  // settings this strategy needs (e.g. candle_chase: M1, 0.1 lots); not when loading an existing bot for editing
+  // settings this strategy needs (its bot_defaults); not when loading an existing bot for editing
   for (const [k, v] of Object.entries(s.bot_defaults || {})) {
     for (const f of keepParams ? [btf] : [bf, btf]) {
       if (f.elements[k]) f.elements[k].value = v === null || v === undefined ? "" : String(v);
@@ -252,6 +286,7 @@ function selectStrategy(name, { keepParams = false } = {}) {
   setUrl();
   updateName();
   bf.dispatchEvent(new Event("change"));   // the details panel follows the form
+  btf.dispatchEvent(new Event("change"));
   loadIdeas();
 }
 
@@ -415,6 +450,7 @@ bf.elements.strategy.addEventListener("change", () => selectStrategy(bf.elements
 btf.elements.strategy.addEventListener("change", () => {
   const s = strategies.find(x => x.name === btf.elements.strategy.value);
   btf.elements.params.value = JSON.stringify(s?.default_params || {});
+  btf.dispatchEvent(new Event("change"));
 });
 
 function editBot(b) {
@@ -470,7 +506,7 @@ bf.onsubmit = async ev => {
 $("#btSync").onclick = () => {
   for (const k of ["symbol", "timeframe", "params", "sl_pips", "tp_pips", "trail_pips", "trail_activation_pips", "close_on_opposite",
                    "trade_hours", "max_hold_bars", "breakeven_r", "lots", "stop_mode", "sl_money", "tp_money",
-                   "trail_start_money", "trail_lock_money", "trail_step_money"])
+                   "trail_start_money", "trail_lock_money", "trail_step_money", "trail_atr", "trail_atr_start"])
     if (btf.elements[k] && bf.elements[k]) btf.elements[k].value = bf.elements[k].value;
   btf.dispatchEvent(new Event("change"));
   btf.elements.strategy.value = bf.elements.strategy.value;

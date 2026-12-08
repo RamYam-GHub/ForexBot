@@ -404,7 +404,7 @@
                      ". BUY and SELL are both open (a hedge): the net exposure is about zero, you pay two spreads, and each leg exits on its own SL/TP. This needs a hedging account, which Vantage MT5 accounts normally are."]
                   : ["Max positions is 1 and the bot already holds the BUY, so the ", b("SELL signal is skipped"), "."],
                 ["Result: each trade is managed only by its exits, and an opposite signal never cuts a winner short."]], "ol"),
-            el("p", { class: "g-note" }, "Good when your SL/TP/trailing is the exit plan, e.g. mean-reversion (rsi_reversion) with a fixed TP."))),
+            el("p", { class: "g-note" }, "Good when your SL/TP/trailing is the exit plan, e.g. a mean-reversion strategy with a fixed TP."))),
         p(b("Same-direction signals"), " (BUY while already in a BUY) are not affected by this setting. Max positions alone decides whether another BUY is added.")));
       return out;
     },

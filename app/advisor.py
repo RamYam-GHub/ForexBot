@@ -40,7 +40,11 @@ class RecStore:
         try:
             self.data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            self.data = {"items": [], "runs": []}
+            self.data = {}
+        if not isinstance(self.data, dict):
+            self.data = {}
+        self.data.setdefault("items", [])      # a hand-cleared file may lack either list
+        self.data.setdefault("runs", [])
 
     def _save(self):
         tmp = self.path.with_suffix(".tmp")
@@ -256,7 +260,8 @@ class Advisor:
                              spread_pips=round((tick.ask - tick.bid) / info.pip, 1), pip=info.pip,
                              pip_value_per_lot=info.pip_value_per_lot or 10, lots=s.get("lots") or 0.01,
                              close_on_opposite=s.get("close_on_opposite", True), trade_hours=s.get("trade_hours"),
-                             max_hold_bars=s.get("max_hold_bars"), breakeven_r=s.get("breakeven_r"))
+                             max_hold_bars=s.get("max_hold_bars"), breakeven_r=s.get("breakeven_r"),
+                             trail_atr=s.get("trail_atr"), trail_atr_start=s.get("trail_atr_start", 1.0))
         r = run_backtest(df, strat, cfg)
         st = r["stats"]
         return {"trades": st.get("trades", 0), "profit_factor": st.get("profit_factor"), "net_pips": st.get("net_pips", 0),

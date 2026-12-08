@@ -41,6 +41,10 @@ function formData(form) {
 /** Short SL / TP / trailing text for a bot, in pips or in $ (stop_mode "money"). */
 function stopsText(b) {
   const n = v => +Number(v).toFixed(2);
+  if (b.trail_atr) {
+    const base = stopsText({ ...b, trail_atr: null, trail_pips: null, trail_start_money: null });
+    return base.replace(/ \/ trail (–|– pips)$/, "") + ` / trail ${n(b.trail_atr)}×ATR from +${n(b.trail_atr_start ?? 1)} ATR`;
+  }
   if (b.stop_mode === "money")
     return `SL $${n(b.sl_money)} / TP ${b.tp_money ? "$" + n(b.tp_money) : "–"} / trail ` +
       (b.trail_start_money ? `from +$${n(b.trail_start_money)} (lock $${n(b.trail_lock_money || 0)}, step $${n(b.trail_step_money || 0)})` : "–");

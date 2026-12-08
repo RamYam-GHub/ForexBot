@@ -2,7 +2,7 @@ from dataclasses import dataclass, asdict
 from datetime import datetime
 from enum import Enum
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator
 
 TIMEFRAME_SECONDS = {
     "M1": 60, "M5": 300, "M15": 900, "M30": 1800,
@@ -104,6 +104,10 @@ class BotSettings(BaseModel):
     trail_pips: float | None = Field(15, gt=0, description="Trailing distance; empty = no trailing")
     trail_activation_pips: float = Field(10, ge=0, description="Profit needed before trailing starts")
     trail_step_pips: float = Field(1, ge=0, description="Min SL improvement per modification")
+    # ATR trailing (any strategy, pip or $ mode): when set it replaces the trailing above. The SL follows
+    # trail_atr x ATR(14) of the bot's timeframe behind the price, once profit reaches trail_atr_start x ATR.
+    trail_atr: float | None = Field(None, gt=0, le=20, description="ATR trailing: distance in ATR(14); empty = off")
+    trail_atr_start: float = Field(1.0, ge=0, le=20, description="ATR trailing starts after this many ATRs of profit")
     # --- stops in account currency instead of pips (stop_mode = "money") ---
     stop_mode: str = Field("pips", pattern="^(pips|money)$",
                            description="pips: SL/TP/trailing use the pip fields; money: they use the $ fields below")
@@ -118,27 +122,6 @@ class BotSettings(BaseModel):
     trade_hours: str | None = Field(None, description="Only open trades inside this UTC window, e.g. 07:00-20:00")
     max_hold_bars: int | None = Field(None, ge=1, description="Time stop: close a trade after this many candles")
     breakeven_r: float | None = Field(None, gt=0, description="Move SL to entry once profit >= this x initial risk")
-
-    @model_validator(mode="before")
-    @classmethod
-    def _upgrade_legacy_money_params(cls, data):
-        """candle_chase first kept its $ stops in params (sl_usd, trail_*_usd). They are bot settings now:
-        move them out of params so bots and forms saved with the old version keep working."""
-        if not isinstance(data, dict) or not isinstance(data.get("params"), dict):
-            return data
-        legacy = {"sl_usd": "sl_money", "trail_start_usd": "trail_start_money",
-                  "trail_lock_usd": "trail_lock_money", "trail_step_usd": "trail_step_money"}
-        if not any(k in data["params"] for k in legacy):
-            return data
-        old_params = data["params"]
-        data = {**data, "params": {k: v for k, v in old_params.items() if k not in legacy}}
-        if data.get("stop_mode") != "money":          # the form's own $ fields win when already in $ mode
-            data["stop_mode"] = "money"
-            data["tp_money"] = None
-            for old, new in legacy.items():
-                if old in old_params:
-                    data[new] = old_params[old]
-        return data
 
     @field_validator("trade_hours")
     @classmethod
@@ -175,6 +158,22 @@ def resolve_stops(s: BotSettings, pip_value_per_lot: float, lots: float | None =
         "trail_pips": p(start - s.trail_lock_money) if start else None,
         "trail_activation_pips": p(start) if start else 0, "trail_step_pips": p(s.trail_step_money) if start else 0,
         "risk_percent": None})        # the $ stop already fixes the risk per trade
+
+
+ATR_TRAIL_STEP = 0.1     # the ATR trailing SL moves in steps of at least 0.1 ATR (fewer broker modifications)
+
+
+def atr_trail(s: BotSettings, atr_price: float | None, pip: float) -> BotSettings:
+    """Copy of the settings with the pip trailing worked out from the ATR trailing (trail_atr), for the current ATR
+    in price units. Without trail_atr it returns s unchanged; without an ATR yet, trailing is off."""
+    if not s.trail_atr:
+        return s
+    if not atr_price or atr_price != atr_price or pip <= 0:
+        return s.model_copy(update={"trail_pips": None})
+    a = atr_price / pip
+    return s.model_copy(update={"trail_pips": round(s.trail_atr * a, 2),
+                                "trail_activation_pips": round(s.trail_atr_start * a, 2),
+                                "trail_step_pips": round(ATR_TRAIL_STEP * a, 2)})
 
 
 class BotConfig(BotSettings):
