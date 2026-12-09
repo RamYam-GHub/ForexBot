@@ -258,7 +258,7 @@
         return el("tr", {}, el("td", {}, c), el("td", {}, el("b", {}, b.name)), el("td", {}, b.strategy),
           el("td", {}, `${b.symbol} ${b.timeframe}`), el("td", {}, b.risk_percent ? `${b.risk_percent}% risk` : `${b.lots} lot`),
           el("td", {}, stopsText(b)),
-          el("td", { class: "hint" }, [b.trade_hours && `hours ${b.trade_hours}`, b.max_hold_bars && `time stop ${b.max_hold_bars}`,
+          el("td", { class: "hint" }, [b.trade_hours && `hours ${b.trade_hours} UTC (${istHours(b.trade_hours)})`, b.max_hold_bars && `time stop ${b.max_hold_bars}`,
                                        b.breakeven_r && `BE at ${b.breakeven_r}R`, `max ${b.max_positions} pos`].filter(Boolean).join(" · ")),
           el("td", { class: "params" }, JSON.stringify(b.params)),
           el("td", {}, b.enabled ? pill("green", "running") : pill("grey", "stopped"))); }));

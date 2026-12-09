@@ -16,7 +16,7 @@
     trail_step_pips: "Minimum improvement (in pips) before the SL is modified again, so the broker isn't sent tiny changes every few seconds.",
     max_positions: "Maximum open positions this bot may hold at the same time, BUY and SELL counted together. Signals beyond this are skipped.",
     close_on_opposite: "Yes: an opposite signal closes this bot's open trade(s), then opens the new direction (stop and reverse). No: open trades are left to SL/TP/trailing, and the new signal only opens if Max positions allows.",
-    trade_hours: "Optional. Only OPEN new trades inside this UTC window, e.g. 07:00-20:00 (London + New York). Open trades are still managed outside it. Empty = any time.",
+    trade_hours: "Optional. Only OPEN new trades inside this UTC window, e.g. 07:00-20:00 (London + New York) = 12:30-01:30 IST. Open trades are still managed outside it. Empty = any time.",
     max_hold_bars: "Optional time stop: close a trade after this many candles if neither SL nor TP was hit. Empty = off.",
     breakeven_r: "Optional: once the trade is in profit by this multiple of its initial risk (1 = as much as the SL distance), move the SL to the entry price. Empty = off.",
     params: "Strategy settings as JSON. The defaults are filled in when you pick a strategy. See 'Strategy details' for what each one means.",

@@ -84,8 +84,9 @@ def review(trade: dict, df: pd.DataFrame, entry_i: int, exit_i: int, pip: float,
         hour = pd.Timestamp(trade["entry_time"]).hour
         if not cfg.trade_hours and (hour < 6 or hour >= 21):
             add("warn", "Entered in the quiet Asian / late session",
-                f"Entry at {hour:02d}:xx UTC, when liquidity is thin and breakouts often fail.",
-                "Set Trading hours (UTC) to 07:00-20:00 (London + New York) and compare backtests.")
+                f"Entry at {hour:02d}:{pd.Timestamp(trade['entry_time']).minute:02d} UTC "
+                f"({_ist(pd.Timestamp(trade['entry_time']))} IST), when liquidity is thin and breakouts often fail.",
+                "Set Trading hours (UTC) to 07:00-20:00 (London + New York = 12:30-01:30 IST) and compare backtests.")
         if not any(f["level"] == "loss" for f in out):
             add("info", "Normal loss within the plan",
                 "No clear mistake: the setup was valid and the stop did its job. Every strategy has losing trades; judge "
@@ -107,6 +108,11 @@ def review(trade: dict, df: pd.DataFrame, entry_i: int, exit_i: int, pip: float,
             "If most 70-79 trades lose in this backtest, raise min_score to 80." if trade["score"] < 80 and not won else "")
     return {"headline": head, "atr_pips": None if atr_p is None else round(atr_p, 1),
             "risk_pips": None if risk is None else round(risk, 1), "findings": out}
+
+
+def _ist(t):
+    t = t + pd.Timedelta(hours=5, minutes=30)                    # India Standard Time, UTC+5:30, no DST
+    return f"{t.hour:02d}:{t.minute:02d}"
 
 
 def _within(held):

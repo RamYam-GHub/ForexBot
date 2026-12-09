@@ -10,6 +10,9 @@
 <style>
   .st-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:12px; }
   .st-bots td { vertical-align: top; }
+  .ist-hint { display: block; font-size: 12px; min-height: 16px; }
+  label.own-ignored input { background: #f6f8fa; color: #8c959f; text-decoration: line-through; }
+  label.own-ignored::after { content: "set by the strategy: ignored"; display: block; font-size: 11px; color: #9a6700; }
   .st-bots-params { font-size: 12px; max-width: 420px; white-space: normal; }
   .st-bots-act { white-space: nowrap; } .st-bots-act button + button { margin-left: 4px; }
   .st-bots tr.editing td { background: #fff8c5; } .st-bots tr.bt-of td { background: #ddf4ff; }
@@ -90,7 +93,7 @@
         <label title="ATR trailing starts after this many ATR(14) of profit">ATR trail start <input name="trail_atr_start" type="number" step="0.1" min="0" max="20" value="1"></label>
         <label>Max positions <input name="max_positions" type="number" value="1"></label>
         <label>Close on opposite <select name="close_on_opposite"><option value="true">Yes</option><option value="false">No</option></select></label>
-        <label>Trading hours (UTC) <input name="trade_hours" placeholder="any time, e.g. 07:00-20:00"></label>
+        <label>Trading hours (UTC) <input name="trade_hours" placeholder="any time, e.g. 07:00-20:00"><span class="ist-hint muted"></span></label>
         <label>Time stop (candles) <input name="max_hold_bars" type="number" min="1" placeholder="off"></label>
         <label>Break-even at R <input name="breakeven_r" type="number" step="0.1" min="0.1" placeholder="off"></label>
       </div>
@@ -165,7 +168,7 @@
         <label title="Size each trade to risk this % of the current balance (pip stops). Empty = fixed Lots. With a small balance the broker's minimum 0.01 lot can force a higher risk: see 'max risk per trade' in the results">Risk % (overrides lots) <input name="risk_percent" type="number" step="0.1" min="0.1" max="10" placeholder="fixed lots"></label>
         <label>Lots <input name="lots" type="number" step="0.01" value="0.01"></label>
         <label>Close on opposite <select name="close_on_opposite"><option value="true">Yes</option><option value="false">No</option></select></label>
-        <label>Trading hours (UTC) <input name="trade_hours" placeholder="any time"></label>
+        <label>Trading hours (UTC) <input name="trade_hours" placeholder="any time"><span class="ist-hint muted"></span></label>
         <label>Time stop (candles) <input name="max_hold_bars" type="number" min="1" placeholder="off"></label>
         <label>Break-even at R <input name="breakeven_r" type="number" step="0.1" min="0.1" placeholder="off"></label>
       </div>
@@ -178,7 +181,7 @@
   </section>
 </main>
 
-<script src="/static/common.js?v=17"></script>
+<script src="/static/common.js?v=18"></script>
 <script src="/static/recs.js?v=13"></script>
 <script>
 const bf = $("#botForm"), btf = $("#btForm");
@@ -243,7 +246,7 @@ function renderBots() {
       el("td", {}, b.symbol), el("td", {}, b.timeframe),
       el("td", {}, b.risk_percent && b.stop_mode !== "money" ? `${b.risk_percent}% risk` : `${b.lots} lot`),
       el("td", {}, stopsText(b)),
-      el("td", {}, b.trade_hours || "any time"),
+      b.trade_hours ? el("td", {}, b.trade_hours + " UTC", el("div", { class: "muted st-bots-params" }, istHours(b.trade_hours))) : el("td", {}, "any time"),
       el("td", {}, el("span", { class: "badge " + (b.enabled ? "pos" : "") }, b.enabled ? "running" : "stopped")),
       el("td", { class: "st-bots-act" },
         btn("Edit", "Load this bot into the form above to change its settings", () => {
@@ -570,6 +573,30 @@ bf.onsubmit = async ev => {
   } finally { $("#saveBtn").disabled = false; }
 };
 
+// strategies that place their own SL / TP (e.g. amtbl): the SL / TP fields are not used, so show them as ignored
+const OWN_STOP_FIELDS = ["sl_pips", "tp_pips", "sl_money", "tp_money"];
+function markOwnStops() {
+  for (const f of [bf, btf]) {
+    const own = !!strategies.find(x => x.name === f.elements.strategy.value)?.sets_own_stops;
+    for (const k of OWN_STOP_FIELDS) {
+      const inp = f.elements[k]; if (!inp) continue;
+      inp.readOnly = own;
+      inp.parentElement.classList.toggle("own-ignored", own);
+      inp.parentElement.title = own ? `${f.elements.strategy.value} places its own stop loss and take profit at chart levels `
+        + "(e.g. beyond the last swing + an ATR buffer), so this field is not used. See SL px / SL pips in the backtest trades." : "";
+    }
+  }
+}
+for (const f of [bf, btf]) f.addEventListener("change", markOwnStops);
+
+// trading hours: show the same window in India time (IST) under the UTC field
+function syncIst() {
+  for (const f of [bf, btf]) {
+    const v = f.elements.trade_hours.value, h = f.elements.trade_hours.parentElement.querySelector(".ist-hint");
+    h.textContent = v ? (istHours(v) ? "= " + istHours(v) : "use HH:MM-HH:MM") : "";
+  }
+}
+for (const f of [bf, btf]) { f.addEventListener("input", syncIst); f.addEventListener("change", syncIst); }
 btf.addEventListener("input", () => { if (btBotId) { btBotId = null; renderBots(); } });   // edited by hand: no longer "the bot's" test
 $("#btSync").onclick = () => {
   btBotId = null; renderBots();
@@ -606,12 +633,26 @@ btf.onsubmit = async ev => {
       el("div", { class: "stat" }, el("span", { class: "muted" }, LABEL[k] || k.replaceAll("_", " ")), el("b", { class: cls(k, v) }, fmt(k, v)))));
     if (reqBody.risk_percent && st.max_risk_per_trade_pct > reqBody.risk_percent * 1.5)
       $("#btMsg").append(el("div", { class: "neg" }, `⚠ With ${money(start)} the broker's minimum lot (0.01) made some trades risk up to ${st.max_risk_per_trade_pct}% of the balance, more than the ${reqBody.risk_percent}% you set. Use a bigger balance, a symbol with smaller stops, or accept the higher risk.`));
+    const own = strategies.find(x => x.name === reqBody.strategy)?.sets_own_stops;
+    const risks = r.trades.filter(t => t.sl0 != null).map(t => Math.abs(t.entry - t.sl0) / r.pip).sort((a, b) => a - b);
+    if (own && risks.length) {
+      const q = k => risks[Math.min(risks.length - 1, Math.floor(k * risks.length))].toFixed(0);
+      $("#btMsg").append(el("div", {}, `${reqBody.strategy} set its own stop loss on every trade (your SL / TP fields were not used): `
+        + `median ${q(0.5)} pips from entry, range ${risks[0].toFixed(0)}-${risks.at(-1).toFixed(0)} (1 pip = ${r.pip}). `
+        + "A stop-loss exit fills at that SL price; it only fills worse when a candle opens beyond it (gap)."));
+    }
     drawCurve(r.equity_curve.map(p => p.equity), start);
-    table($("#btTrades"), ["Entry", "Exit", "Side", "Entry px", "Exit px", "Reason", "Pips", "Lots", "Profit", "Balance"],
+    const fpx = v => v == null ? "–" : +Number(v).toFixed(6);
+    table($("#btTrades"), ["Entry", "Exit", "Side", "Entry px", "SL px", "TP px", "Exit px", "Reason", "SL pips", "Pips", "Lots", "Profit", "Balance"],
       r.trades.slice().reverse().map((t, k) => el("tr", { "data-bt": `bt${btRun}-${k}`, title: "Click for the chart and a review of this trade",
           onclick: () => window.PositionChart?.openBacktest(`bt${btRun}-${k}`, { ...reqBody, spread_pips: r.spread_pips, trade: t }) },
         el("td", {}, t.entry_time), el("td", {}, t.exit_time), el("td", {}, t.side),
-        el("td", {}, t.entry), el("td", {}, t.exit), el("td", {}, t.reason),
+        el("td", {}, t.entry),
+        el("td", { title: t.sl != null && t.sl !== t.sl0 ? `Moved to ${fpx(t.sl)} before the exit (break-even / trailing)` : "Stop loss at entry" },
+          fpx(t.sl0), t.sl != null && t.sl0 != null && Math.abs(t.sl - t.sl0) > r.pip / 2 ? el("span", { class: "muted" }, ` → ${fpx(t.sl)}`) : ""),
+        el("td", {}, fpx(t.tp)), el("td", {}, t.exit), el("td", {}, t.reason),
+        el("td", { title: "Distance from entry to the stop loss at entry (the trade's risk)" },
+          t.sl0 != null ? +(Math.abs(t.entry - t.sl0) / r.pip).toFixed(1) : "–"),
         el("td", { class: signCls(t.pips) }, t.pips), el("td", {}, t.lots ?? ""), el("td", { class: signCls(t.profit) }, money(t.profit)),
         el("td", {}, t.balance != null ? money(t.balance) : ""))));
   } catch (e) { $("#btMsg").textContent = e.message; }
@@ -652,7 +693,7 @@ setInterval(() => refreshHeader().catch(() => {}), 5000);
 </script>
 <script>
 // members only get Pick a strategy, New bot and Backtest: the details panel script is admin-only
-if (!LIMITED) document.write('<script src="/static/strategy_guide.js?v=14"><\/script>');
+if (!LIMITED) document.write('<script src="/static/strategy_guide.js?v=15"><\/script>');
 </script>
 <script src="/static/tradeplan.js?v=19"></script>
 <script>init();</script>

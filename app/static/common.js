@@ -38,6 +38,14 @@ function formData(form) {
   return d;
 }
 
+/** "07:00-20:00" (UTC trading hours) -> "12:30-01:30 IST (next day)". India Standard Time = UTC+5:30, no daylight saving. */
+function istHours(spec) {
+  const m = /^\s*(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*$/.exec(spec || "");
+  if (!m) return "";
+  const conv = (h, mi) => { const t = (+h * 60 + +mi + 330) % 1440; return { s: `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`, t }; };
+  const a = conv(m[1], m[2]), b = conv(m[3], m[4]);
+  return `${a.s}-${b.s} IST${b.t <= a.t ? " (ends next day)" : ""}`;
+}
 /** Short SL / TP / trailing text for a bot, in pips or in $ (stop_mode "money"). */
 function stopsText(b) {
   const n = v => +Number(v).toFixed(2);
