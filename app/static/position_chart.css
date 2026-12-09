@@ -108,3 +108,14 @@
 body.pc-open.pc-max-open { overflow: hidden; }
 html:has(body.pc-open.pc-max-open) { overflow: hidden; }   /* no page scrollbar behind the maximized chart */
 @media (min-width: 1500px) { body.pc-open.pc-max-open main { margin: 0; max-width: none; } }
+
+/* backtest trade review */
+.pc-review .pc-rv-head { margin: 0 0 8px; font-weight: 600; }
+.pc-rv { border-left: 3px solid var(--line); padding: 4px 0 4px 10px; margin: 8px 0; font-size: 13px; }
+.pc-rv p { margin: 3px 0 0; line-height: 1.5; }
+.pc-rv-loss { border-color: #cf222e; } .pc-rv-loss > b { color: #cf222e; }
+.pc-rv-warn { border-color: #bf8700; } .pc-rv-warn > b { color: #9a6700; }
+.pc-rv-good { border-color: #1a7f37; } .pc-rv-good > b { color: #1a7f37; }
+.pc-rv-info { border-color: #0969da; }
+.pc-rv-fix span { font-weight: 600; color: #1a7f37; }
+tr[data-bt] { cursor: pointer; }

@@ -12,7 +12,9 @@
 
   let D = null, bars = [], ticket = null, tf = null, timer = null, closed = false, loading = false;
   let mode = "open", closeTime = null;             // "closed" = a finished trade from Trade history (no live updates)
-  const isClosed = () => mode === "closed";
+  let btReq = null;                                // mode "backtest": the backtest request + the trade row
+  const isClosed = () => mode !== "open";         // closed and backtest trades: finished, no live updates
+  const isBt = () => mode === "backtest";
   const view = { s: 0, n: 120 }, hidden = new Set();
   const yz = { scale: 1, off: 0 };                 // manual price zoom (scale < 1 = zoomed in), off = price shift
   let maximized = localStorage.getItem("pcMax") === "1";
@@ -66,13 +68,15 @@
 
   // ---------------------------------------------------------------- open / close / load
   function open(t, opts = {}) {
-    const m = opts.closed ? "closed" : "open";
+    const m = opts.backtest ? "backtest" : opts.closed ? "closed" : "open";
     if (ticket !== t || mode !== m) { ticket = t; tf = null; D = null; bars = []; hidden.clear(); closed = false; yz.scale = 1; yz.off = 0; }
-    mode = m; closeTime = opts.closeTime || null;
+    mode = m; closeTime = opts.closeTime || null; btReq = opts.backtest || null;
+    if (isBt()) openFolds.add("review");
     q(".pc-live").hidden = isClosed(); q(".pc-done").hidden = !isClosed();
     q(".pc-reset").title = isClosed() ? "Show the trade from entry to exit (double-click the chart does the same)"
                                       : "Show the trade from entry to now (double-click the chart does the same)";
-    panel.setAttribute("aria-label", isClosed() ? "Closed trade chart" : "Position chart");
+    panel.setAttribute("aria-label", isBt() ? "Backtest trade chart" : isClosed() ? "Closed trade chart" : "Position chart");
+    q(".pc-done").textContent = isBt() ? "Backtest trade" : "Closed trade";
     panel.classList.add("open"); panel.setAttribute("aria-hidden", "false");
     document.body.classList.add("pc-open");
     document.body.classList.toggle("pc-max-open", maximized);
@@ -91,6 +95,7 @@
   function markRow() {
     document.querySelectorAll("tr[data-ticket]").forEach(r =>
       r.classList.toggle("selected", Number(r.dataset.ticket) === ticket));
+    document.querySelectorAll("tr[data-bt]").forEach(r => r.classList.toggle("selected", isBt() && r.dataset.bt === String(ticket)));
   }
 
   async function load(reset) {
@@ -101,7 +106,9 @@
       const qs = new URLSearchParams();
       if (tf) qs.set("timeframe", tf);
       if (isClosed() && closeTime) qs.set("close_time", closeTime);
-      const d = await api(`/api/${isClosed() ? "history" : "positions"}/${t}/chart${qs.size ? "?" + qs : ""}`);
+      const d = isBt()
+        ? await api("/api/backtest/trade-chart", { method: "POST", body: JSON.stringify({ ...btReq, chart_timeframe: tf }) })
+        : await api(`/api/${isClosed() ? "history" : "positions"}/${t}/chart${qs.size ? "?" + qs : ""}`);
       if (t !== ticket) return;
       const follow = !D || view.s + view.n >= bars.length - 0.5;
       const prevLen = bars.length;
@@ -121,7 +128,7 @@
       } else if (e.message === "Not Found") {   // FastAPI's own 404: the running server predates this endpoint
         banner("The server is running an older version without this chart. Restart the Forex Bot server, then click the trade again.");
       } else banner("Chart update failed: " + escapeHtml(e.message));
-      if (!D) q(".pc-name").textContent = `#${t}`;
+      if (!D) q(".pc-name").textContent = isBt() ? "Backtest trade" : `#${t}`;
     } finally { loading = false; }
   }
   function banner(html) { const b = q(".pc-banner"); b.hidden = !html; b.innerHTML = html; }
@@ -153,7 +160,8 @@
   function renderStats() {
     const p = D.position, buy = p.side === "buy", sign = buy ? 1 : -1, vpp = D.pip_value_per_lot * p.volume;
     const bot = D.bot;
-    q(".pc-name").textContent = `#${p.ticket} ${p.side.toUpperCase()} ${p.volume} ${D.symbol}`;
+    q(".pc-name").textContent = isBt() ? `Backtest ${p.side.toUpperCase()} ${p.volume} ${D.symbol}`
+                                       : `#${p.ticket} ${p.side.toUpperCase()} ${p.volume} ${D.symbol}`;
     q(".pc-sub").textContent = bot ? ` · ${bot.name} · ${bot.strategy} · ${D.timeframe}` : ` · manual / no bot · ${D.timeframe}`;
     const slP = p.sl ? sign * (p.sl - p.open_price) / D.pip : null;
     const tpP = p.tp ? sign * (p.tp - p.open_price) / D.pip : null;
@@ -215,6 +223,8 @@
   function renderInfo() {
     const p = D.position, bot = D.bot, tr = D.trail, buy = p.side === "buy";
     const parts = [];
+    if (D.review) parts.push(fold("review", D.position.pips > 0 ? "Trade review: what worked and what to improve"
+                                                                : "Why this trade lost, and how to fix it", reviewBox()));
     if (isClosed()) parts.push(fold("result", "How this trade ended", el("ul", {}, ...closedNotes().map(s => el("li", {}, s)))));
     if (D.state?.length)
       parts.push(fold("state", "Strategy right now", el("ul", {}, ...D.state.map(s => el("li", {}, s)))));
@@ -238,7 +248,20 @@
     q(".pc-info").replaceChildren(...parts);
     renderTrail();
   }
-  const REASON = { sl: "stop loss", tp: "take profit", manual: "closed by you", client: "closed by you", expert: "closed by the bot",
+  function reviewBox() {
+    const r = D.review, ICON = { loss: "✖", warn: "⚠", good: "✔", info: "ℹ" };
+    return el("div", { class: "pc-review" },
+      el("p", { class: "pc-rv-head" }, r.headline,
+        r.risk_pips != null ? ` Risk ${r.risk_pips} pips` : "", r.atr_pips != null ? ` · ATR ${r.atr_pips} pips at entry` : "",
+        D.spread_pips != null ? ` · spread ${D.spread_pips} pips` : ""),
+      ...r.findings.map(f => el("div", { class: "pc-rv pc-rv-" + f.level },
+        el("b", {}, `${ICON[f.level] || ""} ${f.title}`),
+        f.why ? el("p", {}, f.why) : "",
+        f.fix ? el("p", { class: "pc-rv-fix" }, el("span", {}, "How to fix: "), f.fix) : "")),
+      el("p", { class: "muted pc-small" }, "Judge a strategy on many trades: change one setting at a time and re-run the backtest to compare."));
+  }
+  const REASON = { trail: "trailing stop", opposite: "opposite signal", time: "time stop", end: "end of test data",
+                   sl: "stop loss", tp: "take profit", manual: "closed by you", client: "closed by you", expert: "closed by the bot",
                    mobile: "closed (mobile)", web: "closed (web)", stop_out: "margin stop-out",
                    "candle close": "candle close", "opposite signal": "opposite signal", "time stop": "time stop",
                    "kill switch": "kill switch", "daily loss limit": "daily loss limit" };
@@ -250,6 +273,10 @@
       sl: `The stop loss at ${fp(p.sl)} was hit` + (moved ? ` (it had moved from ${p.initial_sl_actual ? "" : "about "}${fp(p.initial_sl)}: ${tightened
             ? "the trailing stop / breakeven locked in part of the move" : "it was widened"})` : "") + ".",
       tp: `The take profit at ${fp(p.tp)} was hit.`,
+      trail: `The trailing stop at ${fp(p.sl)} was hit after it had moved from ${fp(p.initial_sl)}.`,
+      opposite: "The strategy signalled the other direction, so the backtest closed it (Close on opposite = Yes).",
+      time: "It reached the time stop (maximum candles open).",
+      end: "It was still open when the test data ended, so it was closed at the last price.",
       expert: "The bot closed it (opposite signal, time stop, kill switch or another rule).",
       manual: "It was closed manually.", client: "It was closed manually.", stop_out: "The broker closed it on a margin stop-out.",
       "candle close": "The bot closed it when its candle closed (the strategy exits every trade at the candle close).",
@@ -809,5 +836,6 @@
   }
 
   window.PositionChart = { open, close, openClosed: (id, closeTime) => open(id, { closed: true, closeTime }),
+                           openBacktest: (key, request) => open(key, { backtest: request }),
                            get current() { return ticket; }, get mode() { return mode; } };
 })();

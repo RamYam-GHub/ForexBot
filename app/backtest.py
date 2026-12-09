@@ -46,6 +46,11 @@ class BacktestConfig:
     trail_step_money: float = 0.0
     trail_atr: float | None = None       # ATR trailing (replaces the pip / $ trailing): distance in ATR(14)
     trail_atr_start: float = 1.0         # ... starting after this many ATRs of profit
+    initial_balance: float | None = None  # account balance at the start ($); set = stop trading once it is gone
+    risk_percent: float | None = None    # size each trade to risk this % of the balance (pip stops only), else `lots`
+    volume_min: float = 0.01             # broker lot limits, used with risk_percent (same rounding as live)
+    volume_step: float = 0.01
+    volume_max: float = 100.0
 
 
 def run_backtest(df: pd.DataFrame, strategy: Strategy, cfg: BacktestConfig) -> dict:
@@ -79,14 +84,42 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, cfg: BacktestConfig) -> d
             return cfg.trail_pips * pip, cfg.trail_activation_pips * pip, cfg.trail_step_pips * pip
         return None
 
+    extra_cols = [k for k in (orders.columns if orders is not None else []) if k not in ("signal", "sl", "tp", "max_entry")]
+
+    balance = float(cfg.initial_balance or 0.0)
+    sized = bool(cfg.risk_percent) and cfg.stop_mode != "money"   # $ stops already fix the risk (as live)
+
+    def lots_for(risk_price):
+        if not sized or risk_price <= 0 or cfg.pip_value_per_lot <= 0:
+            return cfg.lots
+        v = balance * cfg.risk_percent / 100 / (risk_price / pip * cfg.pip_value_per_lot)
+        v = np.floor(v / cfg.volume_step + 1e-9) * cfg.volume_step
+        return round(float(max(cfg.volume_min, min(cfg.volume_max, v))), 8)
+
     def close(i, price, reason):
-        nonlocal pos
+        nonlocal pos, balance
         sign = 1 if pos["side"] == Side.BUY else -1
         pips = sign * (price - pos["entry"]) / pip - cfg.commission_pips
-        trades.append({"entry_time": str(pos["time"]), "exit_time": str(times[i]), "side": pos["side"].value,
-                       "entry": round(pos["entry"], 6), "exit": round(price, 6), "reason": reason,
-                       "pips": round(pips, 1),
-                       "profit": round(pips * cfg.pip_value_per_lot * cfg.lots, 2)})
+        lots = pos["lots"]
+        profit = round(pips * cfg.pip_value_per_lot * lots, 2)
+        risk_money = pos["risk"] / pip * cfg.pip_value_per_lot * lots
+        bal0 = balance
+        balance = round(balance + profit, 2)
+        i0 = pos["i0"]
+        hi, lo = float(h[i0:i + 1].max()), float(l[i0:i + 1].min())
+        r6 = lambda v: None if v is None or v != v else round(float(v), 6)  # noqa: E731
+        t = {"entry_time": str(pos["time"]), "exit_time": str(times[i]), "side": pos["side"].value,
+             "entry": round(pos["entry"], 6), "exit": round(price, 6), "reason": reason,
+             "pips": round(pips, 1),
+             "profit": profit, "lots": lots, "balance": balance,
+             "risk_pct": round(100 * risk_money / bal0, 1) if bal0 > 0 else None,
+             # for the trade chart / diagnosis: stops at entry and at exit, best / worst price while open
+             "sl0": r6(pos["sl0"]), "sl": r6(pos["sl"]), "tp": r6(pos["tp"]), "bars": i - i0,
+             "mfe_pips": round(((hi - pos["entry"]) if sign == 1 else (pos["entry"] - lo - spread)) / pip, 1),
+             "mae_pips": round(((lo - pos["entry"]) if sign == 1 else (pos["entry"] - hi - spread)) / pip, 1)}
+        for k, v in pos.get("extra", {}).items():
+            t[k] = v
+        trades.append(t)
         pos = None
 
     for i in range(1, len(df)):
@@ -94,6 +127,8 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, cfg: BacktestConfig) -> d
         # 1) act on previous bar's signal at this bar's open
         if sig != 0 and not in_hours(window, times[i]):
             sig = 0                     # outside trading hours: no new entries (open trades are kept)
+        if sig != 0 and cfg.initial_balance and balance <= 0:
+            sig = 0                     # account blown: no more trades
         if sig != 0:
             side = Side.BUY if sig > 0 else Side.SELL
             if pos and pos["side"] != side and cfg.close_on_opposite:
@@ -109,13 +144,18 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, cfg: BacktestConfig) -> d
                         skipped += 1        # same rule as live: price ran away / already past SL or TP
                     else:
                         pos = {"side": side, "entry": entry, "time": times[i], "sl": sl_px, "i0": i,
-                               "risk": abs(entry - sl_px), "tp": None if np.isnan(tp_px) else tp_px}
+                               "risk": abs(entry - sl_px), "tp": None if np.isnan(tp_px) else tp_px,
+                               "extra": {k: (v.item() if hasattr(v, "item") else v) for k in extra_cols
+                                         if (v := orders[k].iloc[i - 1]) == v and v != ""}}
                 else:
                     pos = {"side": side, "entry": entry, "time": times[i], "i0": i, "risk": cfg.sl_pips * pip,
                            "sl": entry - s * cfg.sl_pips * pip,
                            "tp": entry + s * cfg.tp_pips * pip if cfg.tp_pips else None}
+                if pos is not None and "lots" not in pos:
+                    pos["lots"] = lots_for(pos["risk"])
         if pos is None:
             continue
+        pos.setdefault("sl0", pos["sl"])
         # 2) SL / TP inside this bar
         if pos["side"] == Side.BUY:
             if l[i] <= pos["sl"]:
@@ -160,7 +200,7 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, cfg: BacktestConfig) -> d
     stats = _stats(trades, cfg)
     if orders is not None:
         stats["signals_skipped"] = skipped
-    return {"stats": stats, "trades": trades, "equity_curve": _equity_curve(trades)}
+    return {"stats": stats, "trades": trades, "equity_curve": _equity_curve(trades, cfg.initial_balance or 0.0)}
 
 
 def money_to_pips(cfg: BacktestConfig) -> BacktestConfig:
@@ -177,8 +217,8 @@ def money_to_pips(cfg: BacktestConfig) -> BacktestConfig:
                              "trail_step_pips": p(cfg.trail_step_money) if start else 0})
 
 
-def _equity_curve(trades: list[dict]) -> list[dict]:
-    eq, out = 0.0, []
+def _equity_curve(trades: list[dict], start: float = 0.0) -> list[dict]:
+    eq, out = float(start), []
     for t in trades:
         eq += t["profit"]
         out.append({"time": t["exit_time"], "equity": round(eq, 2)})
@@ -193,11 +233,29 @@ def _stats(trades: list[dict], cfg: BacktestConfig) -> dict:
     cum = np.cumsum(pips)
     max_dd = float(np.max(np.maximum.accumulate(np.concatenate([[0], cum]))[1:] - cum))
     gross_loss = -losses.sum()
-    return {
+    start = float(cfg.initial_balance or 0.0)
+    bal = start + np.cumsum([t["profit"] for t in trades])
+    peak = np.maximum.accumulate(np.concatenate([[start], bal]))[1:]
+    dd_money = peak - bal
+    k = int(np.argmax(dd_money))
+    final = float(bal[-1])
+    lots = [t["lots"] for t in trades]
+    risk = [t["risk_pct"] for t in trades if t.get("risk_pct") is not None]
+    money = {
+        "initial_balance": round(start, 2),
+        "final_balance": round(final, 2),
+        "return_pct": round(100 * (final - start) / start, 1) if start > 0 else None,
+        "max_drawdown_money": round(float(dd_money[k]), 2),
+        "max_drawdown_pct": round(100 * float(dd_money[k]) / float(peak[k]), 1) if peak[k] > 0 else None,
+        "lots": f"{min(lots):g}" if min(lots) == max(lots) else f"{min(lots):g}-{max(lots):g}",
+        "max_risk_per_trade_pct": max(risk) if risk else None,
+        "account_blown": bool(start > 0 and (bal <= 0).any()),
+    }
+    return {**money,
         "trades": len(trades),
         "win_rate_pct": round(100 * len(wins) / len(trades), 1),
         "net_pips": round(float(pips.sum()), 1),
-        "net_profit": round(float(pips.sum()) * cfg.pip_value_per_lot * cfg.lots, 2),
+        "net_profit": round(final - start, 2),
         "profit_factor": round(float(wins.sum() / gross_loss), 2) if gross_loss > 0 else None,
         "avg_win_pips": round(float(wins.mean()), 1) if len(wins) else 0,
         "avg_loss_pips": round(float(losses.mean()), 1) if len(losses) else 0,

@@ -47,7 +47,7 @@
     { href: "/chart", label: "Chart", icon: "graph", sections: [] },
     { href: "/strategies", label: "Strategies", icon: "strategy", sections: [
       ["sec-pick", "Pick a strategy", "strategy"], ["sec-new", "New bot", "plus"], ["sec-ideas", "Improvement ideas", "bulb"],
-      ["sec-details", "Details & trade plan", "book"],
+      ["sec-details", "Details & trade plan", "book"], ["sec-bots", "Bots", "bots"],
       ["sec-backtest", "Backtest", "beaker"]] },
     { href: "/advisor", label: "Advisor", icon: "bulb", sections: [
       ["sec-status", "Status", "pulse"], ["sec-log", "Recommendations log", "log"], ["sec-skips", "Skipped signals", "filter"]] },

@@ -11,7 +11,7 @@
   const LAYERS = [["liq", "Liquidity zones", C.liq], ["sr", "Support / resistance", Z.sup], ["sd", "Demand / supply", Z.dem],
                   ["abs", "Absorption", C.abs], ["exh", "Exhaustion", C.exh],
                   ["walls", "Liquidity walls", C.ask], ["prof", "Volume profile", "#6e7781"], ["book", "Order book", C.bid]];
-  const AX = 74, TOP = 22, VOL_H = 78, TIME_H = 22, GAP = 6, MIN_N = 20, POLL_MS = 2000;
+  const AX = 74, TOP = 22, VOL_H = 78, TIME_H = 22, GAP = 6, MIN_N = 20, POLL_MS = 2000, IND_H = 64;
   const W_AVG = 20;                                        // bars in the volume / range averages
 
   const get = k => localStorage.getItem("mk." + k);
@@ -365,8 +365,11 @@
     const PW = on.prof ? Math.round(Math.min(150, Math.max(90, W * 0.12))) : 0;
     const BW = on.book ? Math.round(Math.min(140, Math.max(90, W * 0.11))) : 0;
     const x1 = Math.max(100, W - AX - PW - BW);
-    const mainB = H - TIME_H - VOL_H - GAP;
-    return { W, H, PW, BW, x1, axX: x1, profX: x1 + AX, bookX: x1 + AX + PW, mainT: TOP, mainB, volT: mainB + GAP, volB: mainB + GAP + VOL_H };
+    const ind = indPanels(), k = ind.length;                 // strategy indicator panels (score, ADX, RSI ...)
+    const mainB = H - TIME_H - VOL_H - GAP - k * (IND_H + GAP);
+    const panels = ind.map((name, j) => ({ name, top: mainB + GAP + j * (IND_H + GAP), bot: mainB + GAP + j * (IND_H + GAP) + IND_H }));
+    const volT = mainB + GAP + k * (IND_H + GAP);
+    return { W, H, PW, BW, x1, axX: x1, profX: x1 + AX, bookX: x1 + AX + PW, mainT: TOP, mainB, panels, volT, volB: volT + VOL_H };
   }
   function clampView() {
     const n = len();
@@ -374,6 +377,11 @@
     view.s = Math.max(0, Math.min(view.s, n - view.n));
   }
   const setPinned = () => { pinned = view.s + view.n >= len(); };
+  const indPanels = () => Object.keys(SD?.panels || {});
+  function sizeCanvas() {                                     // taller chart when the strategy has indicator panels
+    const h = 560 + indPanels().length * (IND_H + GAP) + "px";
+    if (cv.style.height !== h) cv.style.height = h;
+  }
   function scaleY(g) {
     let lo = Infinity, hi = -Infinity;
     for (let i = view.s; i < view.s + view.n; i++) { if (B.l[i] < lo) lo = B.l[i]; if (B.h[i] > hi) hi = B.h[i]; }
@@ -398,6 +406,7 @@
   // ------------------------------------------------------------------ drawing
   const draw = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(paint); };
   function paint() {
+    sizeCanvas();
     const ctx = fit(cv), g = geom();
     ctx.clearRect(0, 0, g.W, g.H);
     ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, g.W, g.H);
@@ -552,6 +561,36 @@
       ctx.restore();
     }
 
+    // strategy indicator panels (between the candles and the volume)
+    const panelAxis = [];
+    g.panels.forEach((P, j) => {
+      const d = SD.panels[P.name], vals = d.values;
+      let lo = d.range?.[0], hi = d.range?.[1];
+      if (lo == null || hi == null) {
+        lo = Infinity; hi = -Infinity;
+        SD.t.forEach((t, k) => { const i = idxOf(t), v = vals[k]; if (i != null && i >= view.s && i < e && v != null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } });
+        if (!(hi > lo)) { lo = (isFinite(lo) ? lo : 0) - 1; hi = lo + 2; }
+      }
+      const PY = v => P.bot - (v - lo) / (hi - lo) * (P.bot - P.top - 4) - 2;
+      ctx.fillStyle = "#fbfcfd"; ctx.fillRect(0, P.top, g.x1, IND_H);
+      ctx.strokeStyle = C.line; line(ctx, 0, P.top - GAP / 2 + .5, g.x1, P.top - GAP / 2 + .5);
+      ctx.setLineDash([3, 3]); ctx.strokeStyle = "#8c959f";
+      (d.levels || []).forEach(v => { if (v >= lo && v <= hi) { line(ctx, 0, PY(v), g.x1, PY(v)); } });
+      ctx.setLineDash([]);
+      ctx.save(); ctx.beginPath(); ctx.rect(0, P.top, g.x1, IND_H); ctx.clip();
+      ctx.strokeStyle = OV_COLS[(Object.keys(SD.overlays).length + j) % OV_COLS.length]; ctx.lineWidth = 1.6; ctx.beginPath();
+      let pen = false, last = null;
+      SD.t.forEach((t, k) => {
+        const i = idxOf(t), v = vals[k];
+        if (i == null || v == null || i < view.s - 1 || i > e) { pen = false; return; }
+        pen ? ctx.lineTo(X(i), PY(v)) : ctx.moveTo(X(i), PY(v)); pen = true; last = v;
+      });
+      ctx.stroke(); ctx.restore(); ctx.lineWidth = 1;
+      ctx.fillStyle = C.axis; ctx.textAlign = "left"; ctx.textBaseline = "top";
+      ctx.fillText(`${P.name}${last != null ? "  " + (+last.toFixed(2)) : ""}${(d.levels || []).length ? "  · lines " + d.levels.join(" / ") : ""}`, 4, P.top + 2);
+      panelAxis.push([P, hi, lo]);
+    });
+
     // volume panel
     let vmax = 0;
     for (let i = view.s; i < e; i++) vmax = Math.max(vmax, B.v[i]);
@@ -592,6 +631,7 @@
     ctx.fillStyle = "#fff"; ctx.fillRect(g.axX, 0, AX, g.H);
     ctx.strokeStyle = C.line; line(ctx, g.axX + .5, 0, g.axX + .5, g.H);
     ctx.fillStyle = C.axis; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+    panelAxis.forEach(([P, hi, lo]) => { ctx.fillText(String(+hi.toFixed(2)), g.axX + 6, P.top + 8); ctx.fillText(String(+lo.toFixed(2)), g.axX + 6, P.bot - 8); });
     ticks.forEach(p => { const y = S.y(p); if (y > g.mainT - 4 && y < g.mainB + 4) ctx.fillText(fmt(p), g.axX + 6, y); });
     if (D) {
       const up = B.c[len() - 1] >= B.o[len() - 1];

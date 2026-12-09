@@ -22,7 +22,8 @@ from app.brokers import create_broker
 from app.config import get_settings
 from app.engine import TradingEngine
 from app.history import build_history
-from app.models import TIMEFRAME_SECONDS, BotConfig, BotSettings, resolve_stops
+from app.indicators import atr
+from app.models import TIMEFRAME_SECONDS, BotConfig, BotSettings, Side, resolve_stops
 from app.notifier import TelegramNotifier, esc
 from app.storage import BotStore
 from app.app_settings import AppSettings
@@ -684,6 +685,8 @@ def market_strategy(symbol: str, strategy: str, timeframe: str = "M15", bars: in
         state = []
     return {"strategy": strategy, "params": strat.params, "timeframe": timeframe, "t": times,
             "overlays": {k: [num(x) for x in v.iloc[-m:]] for k, v in ind.get("overlays", {}).items()},
+            "panels": {k: {**{kk: vv for kk, vv in v.items() if kk != "values"}, "values": [num(x) for x in v["values"].iloc[-m:]]}
+                       for k, v in ind.get("panels", {}).items()},
             "signals": signals, "state": state, "sets_own_stops": bool(strat.sets_own_stops),
             "last_closed": times[-1] if times else None}
 
@@ -1076,6 +1079,8 @@ class BacktestRequest(BaseModel):
     trail_step_money: float = Field(0, ge=0)
     trail_atr: float | None = Field(None, gt=0, le=20)
     trail_atr_start: float = Field(1.0, ge=0, le=20)
+    initial_balance: float = Field(200.0, gt=0, le=100_000_000)
+    risk_percent: float | None = Field(None, gt=0, le=10)
 
 
 @app.post("/api/backtest", dependencies=[api])
@@ -1095,24 +1100,15 @@ def backtest(req: BacktestRequest):
             raise HTTPException(400, "csv_file must be an existing file inside DATA_DIR")
         df = load_csv(path)
     else:
-        df = broker.get_bars(req.symbol, req.timeframe, req.bars)
+        # `bars` = candles to test; the strategy's warm-up (e.g. 220 days for a daily SMA 200) is loaded on top
+        df = broker.get_bars(req.symbol, req.timeframe, req.bars + strat.min_bars + 2)
     if len(df) < strat.min_bars + 2:
-        raise HTTPException(400, f"Only {len(df)} bars of {info.name} {req.timeframe} history available; "
-                                 f"the strategy needs at least {strat.min_bars + 2}. Open the chart in MT5 to download more.")
-    spread = req.spread_pips
-    if spread is None:  # default: the symbol's live spread (e.g. ~1 pip EURUSD, ~25 pips XAUUSD)
-        tick = broker.get_tick(req.symbol)
-        spread = round((tick.ask - tick.bid) / info.pip, 1)
-    cfg = BacktestConfig(sl_pips=req.sl_pips, tp_pips=req.tp_pips, trail_pips=req.trail_pips,
-                         trail_activation_pips=req.trail_activation_pips, trail_step_pips=req.trail_step_pips,
-                         spread_pips=spread, commission_pips=req.commission_pips, pip=info.pip,
-                         pip_value_per_lot=info.pip_value_per_lot or 10.0, lots=req.lots,
-                         close_on_opposite=req.close_on_opposite, trade_hours=req.trade_hours or None,
-                         max_hold_bars=req.max_hold_bars, breakeven_r=req.breakeven_r,
-                         stop_mode=req.stop_mode, sl_money=req.sl_money, tp_money=req.tp_money,
-                         trail_start_money=req.trail_start_money, trail_lock_money=req.trail_lock_money,
-                         trail_step_money=req.trail_step_money, trail_atr=req.trail_atr,
-                         trail_atr_start=req.trail_atr_start)
+        raise HTTPException(400, f"Only {len(df)} candles of {info.name} {req.timeframe} history available; "
+                                 f"{req.strategy} needs {strat.min_bars + 2} before its first signal. Raise MT5's "
+                                 f"Tools → Options → Charts → 'Max bars in chart', or scroll the {req.timeframe} chart "
+                                 f"back in MT5 to download more.")
+    spread = _bt_spread(req, info)
+    cfg = _bt_config(req, info, spread)
     try:
         result = run_backtest(df, strat, cfg)
     except ValueError as e:  # e.g. bad trade_hours
@@ -1123,3 +1119,143 @@ def backtest(req: BacktestRequest):
     result["spread_pips"] = spread
     result["pip"] = info.pip
     return result
+
+
+def _bt_spread(req: BacktestRequest, info) -> float:
+    if req.spread_pips is not None:
+        return req.spread_pips
+    tick = broker.get_tick(req.symbol)          # default: the symbol's live spread (~1 pip EURUSD, ~25 pips XAUUSD)
+    return round((tick.ask - tick.bid) / info.pip, 1)
+
+
+def _bt_config(req: BacktestRequest, info, spread: float) -> BacktestConfig:
+    return BacktestConfig(sl_pips=req.sl_pips, tp_pips=req.tp_pips, trail_pips=req.trail_pips,
+                         trail_activation_pips=req.trail_activation_pips, trail_step_pips=req.trail_step_pips,
+                         spread_pips=spread, commission_pips=req.commission_pips, pip=info.pip,
+                         pip_value_per_lot=info.pip_value_per_lot or 10.0, lots=req.lots,
+                         close_on_opposite=req.close_on_opposite, trade_hours=req.trade_hours or None,
+                         max_hold_bars=req.max_hold_bars, breakeven_r=req.breakeven_r,
+                         stop_mode=req.stop_mode, sl_money=req.sl_money, tp_money=req.tp_money,
+                         trail_start_money=req.trail_start_money, trail_lock_money=req.trail_lock_money,
+                         trail_step_money=req.trail_step_money, trail_atr=req.trail_atr,
+                         trail_atr_start=req.trail_atr_start, initial_balance=req.initial_balance,
+                         risk_percent=req.risk_percent, volume_min=info.volume_min or 0.01,
+                         volume_step=info.volume_step or 0.01, volume_max=info.volume_max or 100.0)
+
+
+class BacktestTradeRequest(BacktestRequest):
+    trade: dict                      # one row of the backtest's "trades"
+    chart_timeframe: str | None = None
+
+
+@app.post("/api/backtest/trade-chart", dependencies=[api])
+def backtest_trade_chart(req: BacktestTradeRequest):
+    """The trade panel for one BACKTEST trade: candles + the strategy's indicators and signals, entry / exit / SL /
+    TP / trailing, and a review of why it lost (or what it left) with the setting that would address it.
+    Same shape as /api/history/{id}/chart, mode "backtest"."""
+    from app.backtest import money_to_pips
+    from app.models import ATR_TRAIL_STEP
+    from app.trade_review import review
+    t = req.trade
+    try:
+        strat = create_strategy(req.strategy, req.params)
+        t_in, t_out = pd.Timestamp(t["entry_time"]), pd.Timestamp(t["exit_time"])
+        side = Side(t["side"])
+        entry, exit_px = float(t["entry"]), float(t["exit"])
+    except (KeyError, ValueError, TypeError) as e:
+        raise HTTPException(400, f"Bad trade: {e}")
+    tf = req.timeframe
+    view_tf = req.chart_timeframe or tf
+    if view_tf not in TIMEFRAME_SECONDS:
+        raise HTTPException(400, f"Unknown timeframe {view_tf}")
+    info = broker.symbol_info(req.symbol)
+    tf_delta = pd.Timedelta(seconds=TIMEFRAME_SECONDS[tf])
+    if (t_out - t_in) / tf_delta > 4000:
+        raise HTTPException(400, "The trade spans too many candles to draw")
+    warm = strat.min_bars + 50
+    start, end = t_in - tf_delta * (100 + warm), t_out + tf_delta * 40
+    if req.source == "csv":
+        path = (settings.data_dir / (req.csv_file or "")).resolve()
+        if settings.data_dir not in path.parents or not path.exists():
+            raise HTTPException(400, "csv_file must be an existing file inside DATA_DIR")
+        df = load_csv(path)
+        df = df[(df.index >= start) & (df.index <= end)]
+    else:
+        df = broker.get_bars_range(req.symbol, tf, start, end)
+    if df.empty:
+        raise HTTPException(400, f"No {tf} price history for {req.symbol} around this trade")
+    entry_i = int(df.index.searchsorted(t_in))
+    exit_i = min(int(df.index.searchsorted(t_out)), len(df) - 1)
+    spread = _bt_spread(req, info)
+    cfg = _bt_config(req, info, spread)
+    if cfg.stop_mode == "money":
+        cfg = money_to_pips(cfg)
+    rv = review(t, df, entry_i, exit_i, info.pip, spread, req.strategy, req.params, cfg)
+
+    # what to draw: the trade's timeframe (or a higher one picked in the panel), from 80 candles before entry
+    vdf = df if view_tf == tf else df.resample(f"{TIMEFRAME_SECONDS[view_tf]}s", label="left", closed="left").agg(
+        {"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
+    v_delta = pd.Timedelta(seconds=TIMEFRAME_SECONDS[view_tf])
+    show_from = t_in - v_delta * 80
+    n = max(10, int((vdf.index >= show_from).sum()))
+    tail = vdf.iloc[-n:]
+    overlays, panels, signals = {}, {}, []
+    if view_tf == tf and len(df) >= strat.min_bars + 2:
+        try:
+            ind = strat.indicators(df)
+            overlays = {k: _series(v, n) for k, v in ind.get("overlays", {}).items()}
+            panels = {k: {**{kk: vv for kk, vv in v.items() if kk != "values"}, "values": _series(v["values"], n)}
+                      for k, v in ind.get("panels", {}).items()}
+            sig = strat.generate_signals(df).iloc[-n:]
+            signals = [{"i": int(i), "side": "buy" if v > 0 else "sell"} for i, v in enumerate(sig.to_numpy()) if v != 0]
+        except Exception:
+            pass
+    v_entry = int(tail.index.searchsorted(t_in, side="right")) - 1
+    v_exit = min(int(tail.index.searchsorted(t_out, side="right")) - 1, n - 1)
+
+    # trailing replay on candle closes (the backtester's own rule)
+    sign = 1 if side == Side.BUY else -1
+    trail = None
+    if cfg.trail_atr:
+        a = float(atr(df, 14).iloc[max(entry_i - 1, 0)])
+        dist, act, step = cfg.trail_atr * a, cfg.trail_atr_start * a, ATR_TRAIL_STEP * a
+    elif cfg.trail_pips:
+        dist, act, step = cfg.trail_pips * info.pip, cfg.trail_activation_pips * info.pip, cfg.trail_step_pips * info.pip
+    else:
+        dist = None
+    if dist:
+        est, sl, best = [], t.get("sl0"), 0.0
+        for i in range(max(v_entry, 0), v_exit + 1):
+            c = float(tail["close"].iloc[i])
+            best = max(best, sign * (c - entry))
+            new = compute_trailing_sl(side, entry, c, sl, dist, act, step)
+            if new is not None:
+                sl = new
+            est.append({"i": i, "sl": None if sl is None else round(sl, info.digits)})
+        p = lambda x: round(x / info.pip, 1)  # noqa: E731
+        trail = {"distance": dist, "activation": act, "step": step, "pips": p(dist), "activation_pips": p(act),
+                 "step_pips": p(step), "activation_price": round(entry + sign * act, info.digits),
+                 "active": (t.get("mfe_pips") or 0) * info.pip >= act, "next_sl": None, "estimate": est,
+                 "atr": bool(cfg.trail_atr)}
+    profit = float(t.get("profit") or 0)
+    return {
+        "mode": "backtest", "symbol": info.name, "timeframe": view_tf, "trade_timeframe": tf,
+        "digits": info.digits, "pip": info.pip, "pip_value_per_lot": info.pip_value_per_lot,
+        "bot": {"name": "Backtest", "strategy": req.strategy, "sl_pips": cfg.sl_pips, "tp_pips": cfg.tp_pips,
+                "close_on_opposite": cfg.close_on_opposite},
+        "sets_own_stops": bool(strat.sets_own_stops),
+        "times": [x.isoformat() for x in tail.index],
+        "open": _series(tail["open"], n), "high": _series(tail["high"], n),
+        "low": _series(tail["low"], n), "close": _series(tail["close"], n),
+        "forming": None, "overlays": overlays, "panels": panels, "signals": signals, "state": [],
+        "position": {"ticket": 0, "symbol": info.name, "side": side.value, "volume": t.get("lots") or cfg.lots, "open_price": entry,
+                     "open_time": t_in.isoformat(), "magic": 0, "sl": t.get("sl"), "tp": t.get("tp"),
+                     "initial_sl": t.get("sl0"), "initial_sl_actual": True, "current_price": exit_px,
+                     "profit": profit, "pips": float(t["pips"])},
+        "closed": {"close_time": t_out.isoformat(), "close_price": exit_px, "reason": t["reason"], "commission": 0,
+                   "swap": 0, "comment": "", "duration_min": round((t_out - t_in).total_seconds() / 60, 1),
+                   "mfe_pips": t.get("mfe_pips"), "mae_pips": t.get("mae_pips"), "exit_index": v_exit},
+        "tick": None, "trail": trail, "sl_log": [], "review": rv, "spread_pips": spread,
+        "score": t.get("score"), "engine": t.get("engine"),
+        "currency": broker.account_info().get("currency", ""),
+    }

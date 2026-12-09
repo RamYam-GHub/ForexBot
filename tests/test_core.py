@@ -480,6 +480,9 @@ def test_api_rejects_wrong_timeframe_for_m1_strategy(tmp_path, monkeypatch):
         bt = c.post("/api/backtest", headers=h, json={"strategy": "t_levels", "symbol": "XAUUSD",
                                                       "timeframe": "M1", "bars": 4000})
         assert bt.status_code == 200 and "signals_skipped" in bt.json()["stats"]
+        small = c.post("/api/backtest", headers=h, json={"strategy": "t_levels", "symbol": "XAUUSD", "timeframe": "M1",
+                                                         "bars": 100}).json()
+        assert small["bars"] == 100 + 10 + 2                        # the warm-up is loaded on top of the bars to test
         pv = c.post("/api/strategies/preview", headers=h, json={"strategy": "t_levels",
                                                                 "symbol": "XAUUSD", "timeframe": "M1"})
         assert pv.status_code == 200 and "Level" in pv.json()["overlays"]
@@ -790,3 +793,79 @@ def test_atr_trailing_settings_backtest_and_engine(tmp_path):
     engine.manage_trailing(rbot, info)
     [p] = broker.positions(magic=bot.magic)
     assert p.sl == pytest.approx(p.open_price + 1 * a, abs=2 * info.pip)
+
+
+def test_backtest_trade_chart_and_review(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("BROKER", "paper")
+    monkeypatch.setenv("API_KEY", "k")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "")
+    from app.config import get_settings
+    get_settings.cache_clear()
+    import importlib
+    import app.main as main
+    importlib.reload(main)
+    from fastapi.testclient import TestClient
+    h = {"X-API-Key": "k"}
+    with TestClient(main.app) as c:
+        body = {"strategy": "sma_cross", "params": {"fast": 5, "slow": 20}, "symbol": "EURUSD", "timeframe": "M15",
+                "bars": 1500, "sl_pips": 8, "tp_pips": 30, "trail_pips": None}
+        r = c.post("/api/backtest", headers=h, json=body).json()
+        trades = r["trades"]
+        assert trades and all({"sl0", "sl", "tp", "mfe_pips", "mae_pips", "bars"} <= set(t) for t in trades)
+        loser = next(t for t in trades if t["pips"] < 0)
+        d = c.post("/api/backtest/trade-chart", headers=h,
+                   json={**body, "spread_pips": r["spread_pips"], "trade": loser})
+        assert d.status_code == 200, d.text
+        d = d.json()
+        assert d["mode"] == "backtest" and set(d["overlays"]) == {"SMA 5", "SMA 20"}
+        assert d["position"]["initial_sl"] == loser["sl0"] and d["closed"]["reason"] == loser["reason"]
+        assert 0 <= d["closed"]["exit_index"] < len(d["times"])
+        rv = d["review"]
+        assert rv["headline"].startswith("Lost") and rv["findings"]
+        assert all(f["title"] and f["level"] in ("loss", "warn", "good", "info") for f in rv["findings"])
+        tight = [f for f in rv["findings"] if "too tight" in f["title"]]
+        assert not tight or "ATR" in tight[0]["fix"]
+        # a higher chart timeframe still works (no indicators: they belong to the trade's timeframe)
+        d2 = c.post("/api/backtest/trade-chart", headers=h,
+                    json={**body, "trade": loser, "chart_timeframe": "H1"}).json()
+        assert d2["timeframe"] == "H1" and d2["overlays"] == {}
+        m = c.get("/api/market/EURUSD/strategy?strategy=t_levels&timeframe=M1&bars=200", headers=h).json()
+        assert "panels" in m
+    get_settings.cache_clear()
+
+
+def test_amtbl_trend_filter_blocks_counter_trend_entries():
+    from app.backtest import synthetic_bars
+    from app.indicators import ema
+    df = synthetic_bars(12000, seed=3)
+    df["volume"] = 200.0
+    c = df["close"]
+    e = ema(c, 200)
+    dn, up = (c < e) & (e < e.shift(10)), (c > e) & (e > e.shift(10))
+    off = create_strategy("amtbl", {"d1_sma": 50, "trend_ema": 0}).generate_orders(df)
+    on = create_strategy("amtbl", {"d1_sma": 50}).generate_orders(df)          # default trend_ema 200
+    against = lambda o: int((((o.signal > 0) & dn) | ((o.signal < 0) & up)).sum())  # noqa: E731
+    assert against(off) > 0 and against(on) == 0
+    assert (on.signal != 0).sum() < (off.signal != 0).sum()
+
+
+def test_backtest_starting_balance_and_risk_sizing():
+    from app.backtest import run_backtest, BacktestConfig, synthetic_bars
+    df = synthetic_bars(3000, seed=5)
+    st = create_strategy("sma_cross", {"fast": 5, "slow": 20})
+    # fixed lots: balance follows the profits from the starting amount
+    r = run_backtest(df, st, BacktestConfig(sl_pips=20, tp_pips=40, trail_pips=None, lots=0.01, initial_balance=200))
+    s, t = r["stats"], r["trades"]
+    assert s["initial_balance"] == 200 and abs(s["final_balance"] - (200 + sum(x["profit"] for x in t))) < 0.05
+    assert abs(s["net_profit"] - (s["final_balance"] - 200)) < 0.01
+    assert abs(t[-1]["balance"] - s["final_balance"]) < 0.05 and r["equity_curve"][-1]["equity"] == t[-1]["balance"]
+    assert s["return_pct"] == round(100 * (s["final_balance"] - 200) / 200, 1)
+    assert s["max_drawdown_money"] >= 0 and 0 <= s["max_drawdown_pct"] <= 100 and set(x["lots"] for x in t) == {0.01}
+    # risk %: lots follow the balance; with $200 the 0.01 minimum lot caps how small a trade can be
+    big = run_backtest(df, st, BacktestConfig(sl_pips=20, tp_pips=40, trail_pips=None, risk_percent=1, initial_balance=100_000))
+    lots = [x["lots"] for x in big["trades"]]
+    assert lots[0] == 5.0 and len(set(lots)) > 1                     # 1 % of 100k over 20 pips x $10 = 5 lots
+    assert all(abs(x["risk_pct"] - 1) < 0.1 for x in big["trades"])
+    small = run_backtest(df, st, BacktestConfig(sl_pips=20, tp_pips=40, trail_pips=None, risk_percent=1, initial_balance=200))
+    assert small["trades"][0]["lots"] == 0.01 and small["stats"]["max_risk_per_trade_pct"] >= 1.0

@@ -9,6 +9,10 @@
 <link rel="stylesheet" href="/static/recs.css?v=13">
 <style>
   .st-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:12px; }
+  .st-bots td { vertical-align: top; }
+  .st-bots-params { font-size: 12px; max-width: 420px; white-space: normal; }
+  .st-bots-act { white-space: nowrap; } .st-bots-act button + button { margin-left: 4px; }
+  .st-bots tr.editing td { background: #fff8c5; } .st-bots tr.bt-of td { background: #ddf4ff; }
   .st-card { text-align:left; display:flex; flex-direction:column; gap:6px; padding:12px 14px; min-height:0; height:auto;
              border:1px solid var(--line); border-radius:var(--radius); background:#fff; font-weight:400; cursor:pointer; }
   .st-card:hover { background:var(--subtle); border-color:#afb8c1; }
@@ -49,7 +53,7 @@
   <div class="stat"><span class="muted">Equity</span> <b id="equity">–</b></div>
   <span style="flex:1"></span>
 </header>
-<script src="/static/shell.js?v=22"></script>
+<script src="/static/shell.js?v=23"></script>
 <main>
   <section id="sec-pick">
     <h2>Strategies <span class="muted">· pick one to see how it trades, create a bot and backtest it</span></h2>
@@ -123,6 +127,13 @@
     <div id="guide"></div>
   </section>
 
+  <section id="sec-bots">
+    <h2>Bots using this strategy <span class="crumbsel" id="botsName"></span>
+      <span class="muted">· edit a bot, backtest it with its own settings, or start / stop it</span></h2>
+    <div class="scroll"><table id="stBots" class="st-bots"></table></div>
+    <p id="stBotsEmpty" class="muted" hidden></p>
+  </section>
+
   <section id="sec-backtest">
     <h2 class="row" style="margin-top:-16px">Backtest <span class="crumbsel" id="btName"></span>
       <button type="button" class="sm bt-sync" id="btSync" title="Copy symbol, timeframe, params and SL/TP/trailing from the bot form">↓ Use bot settings</button></h2>
@@ -133,7 +144,7 @@
         <label>Symbol <input name="symbol" value="EURUSD"></label>
         <label>Timeframe <select name="timeframe">
           <option>M1</option><option>M5</option><option selected>M15</option><option>M30</option><option>H1</option><option>H4</option><option>D1</option></select></label>
-        <label>Bars <input name="bars" type="number" value="5000"></label>
+        <label title="Candles to test. The strategy's warm-up history (e.g. about 21,000 M15 candles for amtbl) is loaded on top automatically">Bars to test <input name="bars" type="number" value="5000"></label>
         <label>CSV file <input name="csv_file" placeholder="EURUSD_M15.csv"></label>
         <label>Stops in <select name="stop_mode" title="Set the SL, TP and trailing stop in pips, or in dollars (account currency) at the lot size">
           <option value="pips">Pips</option><option value="money">Dollars ($)</option></select></label>
@@ -150,7 +161,9 @@
         <label title="ATR trailing starts after this many ATR(14) of profit">ATR trail start <input name="trail_atr_start" type="number" step="0.1" min="0" max="20" value="1"></label>
         <label>Spread pips <input name="spread_pips" type="number" step="0.1" placeholder="live spread"></label>
         <label>Commission pips <input name="commission_pips" type="number" step="0.1" value="0"></label>
-        <label>Lots <input name="lots" type="number" step="0.01" value="1"></label>
+        <label title="Your account balance at the start of the test. Profit, return % and drawdown % are measured from it">Starting balance ($) <input name="initial_balance" type="number" step="1" min="1" value="200" required></label>
+        <label title="Size each trade to risk this % of the current balance (pip stops). Empty = fixed Lots. With a small balance the broker's minimum 0.01 lot can force a higher risk: see 'max risk per trade' in the results">Risk % (overrides lots) <input name="risk_percent" type="number" step="0.1" min="0.1" max="10" placeholder="fixed lots"></label>
+        <label>Lots <input name="lots" type="number" step="0.01" value="0.01"></label>
         <label>Close on opposite <select name="close_on_opposite"><option value="true">Yes</option><option value="false">No</option></select></label>
         <label>Trading hours (UTC) <input name="trade_hours" placeholder="any time"></label>
         <label>Time stop (candles) <input name="max_hold_bars" type="number" min="1" placeholder="off"></label>
@@ -214,13 +227,65 @@ function setUrl() {
   history.replaceState(null, "", u.pathname + "?" + u.searchParams + location.hash);
 }
 
+// ---------------------------------------------------------------- bots of the selected strategy
+let btBotId = null;                      // the bot the last backtest was run for (row highlight)
+function renderBots() {
+  const list = bots.filter(b => b.strategy === current);
+  $("#stBotsEmpty").hidden = !!list.length;
+  $("#stBotsEmpty").textContent = `No bots use ${current || "this strategy"} yet. Fill in New bot above to create one.`;
+  if (!list.length) { $("#stBots").replaceChildren(); return; }
+  const btn = (label, title, fn, cls = "sm") => el("button", { type: "button", class: cls, title, onclick: fn }, label);
+  $("#stBots").replaceChildren(
+    el("tr", {}, ...["Bot", "Symbol", "TF", "Size", "Stops", "Hours", "Status", ""].map(h => el("th", {}, h))),
+    ...list.map(b => el("tr", { class: (b.id === editingId ? "editing " : "") + (b.id === btBotId ? "bt-of" : ""), "data-bot": b.id },
+      el("td", {}, el("b", {}, b.name), el("div", { class: "muted st-bots-params", title: JSON.stringify(b.params) },
+        Object.entries(b.params || {}).map(([k, v]) => `${k} ${v}`).join(" · ") || "default params")),
+      el("td", {}, b.symbol), el("td", {}, b.timeframe),
+      el("td", {}, b.risk_percent && b.stop_mode !== "money" ? `${b.risk_percent}% risk` : `${b.lots} lot`),
+      el("td", {}, stopsText(b)),
+      el("td", {}, b.trade_hours || "any time"),
+      el("td", {}, el("span", { class: "badge " + (b.enabled ? "pos" : "") }, b.enabled ? "running" : "stopped")),
+      el("td", { class: "st-bots-act" },
+        btn("Edit", "Load this bot into the form above to change its settings", () => {
+          editBot(b); $("#sec-new").scrollIntoView({ behavior: "smooth" }); }),
+        btn("Backtest", "Backtest this bot's exact settings (symbol, timeframe, params, stops, hours)", () => backtestBot(b), "sm primary"),
+        btn(b.enabled ? "Stop" : "Start", b.enabled ? "Stop opening new trades (open trades are kept)" : "Start trading with this bot",
+            () => toggleBot(b), b.enabled ? "sm danger" : "sm")))));
+}
+function backtestBot(b) {
+  btBotId = b.id;
+  btf.elements.strategy.value = b.strategy;
+  for (const [k, v] of Object.entries(b))
+    if (btf.elements[k] && k !== "strategy" && k !== "name") btf.elements[k].value = k === "params" ? JSON.stringify(v) : (v ?? "");
+  btf.dispatchEvent(new Event("change"));
+  renderBots();
+  $("#sec-backtest").scrollIntoView({ behavior: "smooth" });
+  btf.requestSubmit();
+}
+async function toggleBot(b) {
+  if (!b.enabled && !confirmStart(b)) return;
+  try {
+    await api(`/api/bots/${b.id}/${b.enabled ? "stop" : "start"}`, { method: "POST" });
+    bots = await api("/api/bots");
+    window.notify?.({ type: "success", title: `${b.enabled ? "Stopped" : "Started"}: ${b.name}` });
+    renderCards(); renderBots();
+  } catch (e) { window.notify?.({ type: "error", title: "Could not change the bot", message: e.message }); }
+}
+function confirmStart(b) {
+  return window.confirm(`Start "${b.name}"? It will open real orders on ${b.symbol} on your broker account.`);
+}
+
+function leaveEditFor(name) {            // picking another strategy while editing a bot: stop editing (don't convert the bot)
+  const b = editingId && bots.find(x => x.id === editingId);
+  if (b && b.strategy !== name) $("#cancelEdit").click();
+}
 function renderCards() {
   $("#stList").replaceChildren(...strategies.map(s => {
     const adv = s.tf_advice || {}, used = bots.filter(b => b.strategy === s.name);
     const tfs = (s.timeframes || RATE_ORDER).map(t => el("span", { class: "st-tf " + (adv[t]?.rating || ""),
       title: adv[t] ? `${t}: ${adv[t].rating.toUpperCase()} — ${adv[t].summary}` : t }, t));
     return el("button", { type: "button", class: "st-card" + (s.name === current ? " active" : ""), "aria-pressed": String(s.name === current),
-                          onclick: () => { selectStrategy(s.name); $("#sec-new").scrollIntoView({ behavior: "smooth" }); } },
+                          onclick: () => { leaveEditFor(s.name); selectStrategy(s.name); $("#sec-new").scrollIntoView({ behavior: "smooth" }); } },
       el("span", { class: "st-name" }, s.name, el("span", { class: "check" }, "✓ selected")),
       el("span", { class: "st-desc" }, s.description),
       el("span", { class: "st-tfs", title: "Timeframe ratings from the backtests (see Timeframe tips)" }, ...tfs),
@@ -282,7 +347,9 @@ function selectStrategy(name, { keepParams = false } = {}) {
   }
   $("#detailsName").textContent = "· " + s.name;
   $("#btName").textContent = "· " + s.name;
+  $("#botsName").textContent = "· " + s.name;
   renderCards();
+  renderBots();
   setUrl();
   updateName();
   bf.dispatchEvent(new Event("change"));   // the details panel follows the form
@@ -473,7 +540,7 @@ $("#cancelEdit").onclick = () => {
   editingId = null;
   $("#formTitle").textContent = "New bot"; $("#saveBtn").textContent = "Create bot";
   $("#cancelEdit").hidden = true; $("#editBanner").hidden = true; setUrl();
-  nameAuto = true; updateName();
+  nameAuto = true; updateName(); renderBots();
 };
 
 bf.onsubmit = async ev => {
@@ -495,7 +562,7 @@ bf.onsubmit = async ev => {
       el("a", { href: "/" }, "Go to Dashboard →"));
     bots = await api("/api/bots");
     $("#cancelEdit").click();
-    renderCards();
+    renderCards(); renderBots();
   } catch (e) {
     window.notify?.({ type: "error", title: "Bot not saved", message: e.message });
     $("#formMsg").className = "form-msg bad";
@@ -503,45 +570,66 @@ bf.onsubmit = async ev => {
   } finally { $("#saveBtn").disabled = false; }
 };
 
+btf.addEventListener("input", () => { if (btBotId) { btBotId = null; renderBots(); } });   // edited by hand: no longer "the bot's" test
 $("#btSync").onclick = () => {
+  btBotId = null; renderBots();
   for (const k of ["symbol", "timeframe", "params", "sl_pips", "tp_pips", "trail_pips", "trail_activation_pips", "close_on_opposite",
                    "trade_hours", "max_hold_bars", "breakeven_r", "lots", "stop_mode", "sl_money", "tp_money",
-                   "trail_start_money", "trail_lock_money", "trail_step_money", "trail_atr", "trail_atr_start"])
+                   "trail_start_money", "trail_lock_money", "trail_step_money", "trail_atr", "trail_atr_start", "risk_percent"])
     if (btf.elements[k] && bf.elements[k]) btf.elements[k].value = bf.elements[k].value;
   btf.dispatchEvent(new Event("change"));
   btf.elements.strategy.value = bf.elements.strategy.value;
   $("#btMsg").textContent = "Copied the bot settings. Press Run backtest.";
 };
 
+let btRun = 0;
 btf.onsubmit = async ev => {
   ev.preventDefault();
+  btRun++;
+  window.PositionChart?.close();
   $("#btMsg").textContent = "Running…";
   try {
-    const r = await api("/api/backtest", { method: "POST", body: JSON.stringify(formData(btf)) });
-    $("#btMsg").textContent = `${r.symbol} · ${r.bars} bars · ${r.period.join(" → ")} · spread ${r.spread_pips} pips (pip = ${r.pip})`;
-    $("#btStats").replaceChildren(...Object.entries(r.stats).map(([k, v]) =>
-      el("div", { class: "stat" }, el("span", { class: "muted" }, k.replaceAll("_", " ")), el("b", { class: /net|expect/.test(k) ? signCls(v) : "" }, v ?? "–"))));
-    drawCurve(r.equity_curve.map(p => p.equity));
-    table($("#btTrades"), ["Entry", "Exit", "Side", "Entry px", "Exit px", "Reason", "Pips", "Profit"],
-      r.trades.slice().reverse().map(t => el("tr", {}, el("td", {}, t.entry_time), el("td", {}, t.exit_time), el("td", {}, t.side),
+    const reqBody = formData(btf);
+    const r = await api("/api/backtest", { method: "POST", body: JSON.stringify(reqBody) });
+    const ofBot = btBotId && bots.find(b => b.id === btBotId);
+    $("#btMsg").textContent = (ofBot ? `Bot "${ofBot.name}" · ` : "") + `${r.symbol} · ${r.bars} bars · ${r.period.join(" → ")} · spread ${r.spread_pips} pips (pip = ${r.pip})`;
+    const st = r.stats, start = st.initial_balance ?? reqBody.initial_balance;
+    const LABEL = { initial_balance: "starting balance", final_balance: "final balance", return_pct: "return",
+                    max_drawdown_money: "max drawdown $", max_drawdown_pct: "max drawdown %", max_risk_per_trade_pct: "max risk per trade",
+                    account_blown: "account blown" };
+    const fmt = (k, v) => v == null ? "–" : /balance|_money$|net_profit/.test(k) ? money(v)
+      : /_pct$/.test(k) && k !== "win_rate_pct" ? (k === "return_pct" && v > 0 ? "+" : "") + v + "%"
+      : k === "account_blown" ? (v ? "YES" : "no") : v;
+    const cls = (k, v) => /net|expect|return/.test(k) ? signCls(v) : k === "final_balance" ? signCls(v - start)
+      : k === "account_blown" && v ? "neg" : k === "max_risk_per_trade_pct" && reqBody.risk_percent && v > reqBody.risk_percent * 1.5 ? "neg" : "";
+    $("#btStats").replaceChildren(...Object.entries(st).map(([k, v]) =>
+      el("div", { class: "stat" }, el("span", { class: "muted" }, LABEL[k] || k.replaceAll("_", " ")), el("b", { class: cls(k, v) }, fmt(k, v)))));
+    if (reqBody.risk_percent && st.max_risk_per_trade_pct > reqBody.risk_percent * 1.5)
+      $("#btMsg").append(el("div", { class: "neg" }, `⚠ With ${money(start)} the broker's minimum lot (0.01) made some trades risk up to ${st.max_risk_per_trade_pct}% of the balance, more than the ${reqBody.risk_percent}% you set. Use a bigger balance, a symbol with smaller stops, or accept the higher risk.`));
+    drawCurve(r.equity_curve.map(p => p.equity), start);
+    table($("#btTrades"), ["Entry", "Exit", "Side", "Entry px", "Exit px", "Reason", "Pips", "Lots", "Profit", "Balance"],
+      r.trades.slice().reverse().map((t, k) => el("tr", { "data-bt": `bt${btRun}-${k}`, title: "Click for the chart and a review of this trade",
+          onclick: () => window.PositionChart?.openBacktest(`bt${btRun}-${k}`, { ...reqBody, spread_pips: r.spread_pips, trade: t }) },
+        el("td", {}, t.entry_time), el("td", {}, t.exit_time), el("td", {}, t.side),
         el("td", {}, t.entry), el("td", {}, t.exit), el("td", {}, t.reason),
-        el("td", { class: signCls(t.pips) }, t.pips), el("td", { class: signCls(t.profit) }, money(t.profit)))));
+        el("td", { class: signCls(t.pips) }, t.pips), el("td", {}, t.lots ?? ""), el("td", { class: signCls(t.profit) }, money(t.profit)),
+        el("td", {}, t.balance != null ? money(t.balance) : ""))));
   } catch (e) { $("#btMsg").textContent = e.message; }
 };
 
-function drawCurve(ys) {
+function drawCurve(ys, start = 0) {
   const svg = $("#btChart"), W = 800, H = 180, P = 8;
   if (!ys.length) { svg.replaceChildren(); return; }
-  ys = [0, ...ys];
+  ys = [start, ...ys];
   const min = Math.min(...ys), max = Math.max(...ys), span = max - min || 1;
   const x = i => P + i * (W - 2 * P) / (ys.length - 1), y = v => H - P - (v - min) * (H - 2 * P) / span;
   const ns = "http://www.w3.org/2000/svg";
   const zero = document.createElementNS(ns, "line");
-  Object.entries({ x1: P, x2: W - P, y1: y(0), y2: y(0), stroke: "#d0d7de" }).forEach(([k, v]) => zero.setAttribute(k, v));
+  Object.entries({ x1: P, x2: W - P, y1: y(start), y2: y(start), stroke: "#d0d7de" }).forEach(([k, v]) => zero.setAttribute(k, v));
   const path = document.createElementNS(ns, "polyline");
   path.setAttribute("points", ys.map((v, i) => `${x(i)},${y(v)}`).join(" "));
   path.setAttribute("fill", "none");
-  path.setAttribute("stroke", ys.at(-1) >= 0 ? "#1a7f37" : "#d1242f");
+  path.setAttribute("stroke", ys.at(-1) >= start ? "#1a7f37" : "#d1242f");
   path.setAttribute("stroke-width", "2");
   svg.replaceChildren(zero, path);
 }
@@ -569,6 +657,8 @@ if (!LIMITED) document.write('<script src="/static/strategy_guide.js?v=14"><\/sc
 <script src="/static/tradeplan.js?v=19"></script>
 <script>init();</script>
 <script src="/static/datatable.js?v=16"></script>
+<link rel="stylesheet" href="/static/position_chart.css?v=18">
+<script src="/static/position_chart.js?v=22"></script>
 <script src="/static/symbols.js?v=14"></script>
 <script src="/static/assistant.js?v=2"></script>
 </body>

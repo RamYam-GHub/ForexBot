@@ -82,7 +82,7 @@ class Amtbl(Strategy):
     sets_own_stops = True
     default_params = {
         "min_score": 70, "rr": 2.0, "trend_rr": 4.0, "adx_trend": 25, "adx_range": 20, "d1_sma": 200, "sides": "both",
-        "engines": "both", "struct_bars": 5, "sl_atr_buffer": 0.3, "max_sl_atr": 3.0, "donchian_recent": 6,
+        "engines": "both", "trend_ema": 200, "struct_bars": 5, "sl_atr_buffer": 0.3, "max_sl_atr": 3.0, "donchian_recent": 6,
     }
     bot_defaults = {"timeframe": "M15", "max_positions": 1, "close_on_opposite": False, "risk_percent": 1.0,
                     "breakeven_r": 1.0, "max_hold_bars": None, "stop_mode": "pips", "trail_pips": None,
@@ -104,6 +104,9 @@ class Amtbl(Strategy):
         "4. Quality score (0-100): direction alignment 20, regime 15, Donchian / range location 15, VWAP 10, volume 10, "
         "price action / sweep 15, RSI 5, stop quality 10. A signal needs the regime gate, its entry candle and a score of "
         "at least `min_score` (70). Only the first qualifying candle of a run counts.",
+        "Trend filter (`trend_ema`, 200): no BUY while the M15 close is below a falling 200 EMA (lower than 10 candles "
+        "ago), and no SELL while it is above a rising one. This stops the range engine from buying dips in a falling "
+        "market (and selling rallies in a rising one). 0 = off.",
         "Stop loss: beyond the lowest low (BUY) of the last `struct_bars` candles or the sweep low, plus `sl_atr_buffer` "
         "× ATR(14). Skipped when that is wider than `max_sl_atr` × ATR. Take profit: range trades `rr` × the risk (2R); "
         "trend trades `trend_rr` × the risk (4R, 0 = none) so the ATR trailing stop can carry winners further. "
@@ -134,6 +137,8 @@ class Amtbl(Strategy):
         "d1_sma": "Length of the daily trend SMA (200). Needs about this many days of M15 history.",
         "sides": "both, buy or sell.",
         "engines": "both, trend (breakout / continuation only) or range (band rejection / sweep only).",
+        "trend_ema": "Trend filter on the M15 chart (200): no BUY while price is below a falling 200 EMA, no SELL while "
+                     "it is above a rising one, in either engine. 0 = off.",
         "struct_bars": "M15 candles that define the recent structure (entry break and stop placement).",
         "sl_atr_buffer": "Extra stop distance beyond the structure, in ATR(14) of M15.",
         "max_sl_atr": "Skip when the stop would be wider than this many ATRs.",
@@ -151,6 +156,8 @@ class Amtbl(Strategy):
             raise ValueError("amtbl: rr and max_sl_atr must be > 0, sl_atr_buffer >= 0")
         if float(p["adx_range"]) > float(p["adx_trend"]):
             raise ValueError("amtbl: adx_range must not be above adx_trend")
+        if int(p["trend_ema"]) < 0:
+            raise ValueError("amtbl: trend_ema must be >= 0 (0 = off)")
         if int(p["d1_sma"]) < 5 or int(p["struct_bars"]) < 2 or int(p["donchian_recent"]) < 1:
             raise ValueError("amtbl: d1_sma >= 5, struct_bars >= 2, donchian_recent >= 1")
         if str(p["sides"]).lower() not in ("both", "buy", "sell"):
@@ -210,6 +217,14 @@ class Amtbl(Strategy):
         bmid, bsd = c.rolling(20).mean(), c.rolling(20).std(ddof=0)
         f["bb_up"], f["bb_lo"] = bmid + 2 * bsd, bmid - 2 * bsd
         f["rsi"] = rsi(c)
+        te = int(p["trend_ema"])
+        if te:
+            e = ema(c, te)
+            f["ema_trend"] = e
+            f["trend_dn"] = (c < e) & (e < e.shift(10))         # below a falling EMA: no BUYs
+            f["trend_up"] = (c > e) & (e > e.shift(10))         # above a rising EMA: no SELLs
+        else:
+            f["trend_dn"] = f["trend_up"] = pd.Series(False, index=idx)
         sb = int(p["struct_bars"])
         f["struct_hi"], f["struct_lo"] = h.rolling(sb).max().shift(1), l.rolling(sb).min().shift(1)
         f["low_n"], f["high_n"] = l.rolling(sb).min(), h.rolling(sb).max()
@@ -268,6 +283,8 @@ class Amtbl(Strategy):
             r_sl = (np.minimum(f["low_n"], sweep_px) - float(p["sl_atr_buffer"]) * a) if s == 1 else \
                    (np.maximum(f["high_n"], sweep_px) + float(p["sl_atr_buffer"]) * a)
 
+            counter = f["trend_dn"] if s == 1 else f["trend_up"]               # trend filter (trend_ema)
+            t_entry, r_entry = t_entry & ~counter, r_entry & ~counter
             for eng, entry, score, sl in (("trend", t_entry, t_score, t_sl), ("range", r_entry, r_score, r_sl)):
                 risk = (f["c"] - sl) * s
                 ok_stop = (risk > 0) & (risk <= float(p["max_sl_atr"]) * a)
