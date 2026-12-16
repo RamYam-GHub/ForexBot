@@ -24,6 +24,7 @@ from app.engine import TradingEngine
 from app.history import build_history
 from app.indicators import atr
 from app.models import TIMEFRAME_SECONDS, BotConfig, BotSettings, Side, resolve_stops
+from app.news import News
 from app.notifier import TelegramNotifier, esc
 from app.storage import BotStore
 from app.app_settings import AppSettings
@@ -204,6 +205,11 @@ def advisor_page():
 @app.get("/history")
 def history_page():
     return FileResponse(STATIC / "history.html")
+
+
+@app.get("/news")
+def news_page():
+    return FileResponse(STATIC / "news.html")
 
 
 @app.get("/settings")
@@ -569,6 +575,37 @@ def resume():
 def _parse_date(s: str) -> datetime:
     d = datetime.fromisoformat(s)
     return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+# ------------------------------------------------------------------ economic calendar
+news = News(settings.data_dir, broker)
+
+
+@app.get("/api/news/week", dependencies=[api])
+def news_week(refresh: bool = False):
+    try:
+        return news.week(refresh)
+    except Exception as e:
+        raise HTTPException(503, str(e))
+
+
+@app.get("/api/news/ranking", dependencies=[api])
+def news_ranking(symbols: str = "XAUUSD,BTCUSD"):
+    return news.ranking([s.strip().upper() for s in symbols.split(",") if s.strip()][:3])
+
+
+@app.get("/api/news/markers", dependencies=[api])
+def news_markers(start: float, end: float, currencies: str = ""):
+    return news.markers([c.strip().upper() for c in currencies.split(",") if c.strip()][:6], start, end)
+
+
+@app.get("/api/news/event/{eid}", dependencies=[api])
+def news_event(eid: str, symbols: str = "XAUUSD,BTCUSD"):
+    syms = [s.strip().upper() for s in symbols.split(",") if s.strip()][:4]
+    try:
+        return news.details(eid, syms)
+    except KeyError as e:
+        raise HTTPException(404, str(e.args[0]))
 
 
 @app.get("/api/history", dependencies=[api])

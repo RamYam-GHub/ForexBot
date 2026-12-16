@@ -1,0 +1,513 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>News & events · Forex Bot</title>
+<link rel="stylesheet" href="/static/theme.css?v=24">
+<style>
+  :root { --imp-high:#cf222e; --imp-med:#bf8700; --imp-low:#0969da; --imp-hol:#8c959f; --s-actual:#0969da; --s-fcst:#bc4c00; }
+  .toolbar { display:flex; gap:14px; align-items:center; flex-wrap:wrap; margin-bottom:12px; }
+  .chips { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+  .chip { border:1px solid var(--line); border-radius:2em; padding:2px 10px; font-size:12px; cursor:pointer; user-select:none;
+          background:var(--card); color:var(--muted); display:inline-flex; align-items:center; gap:6px; }
+  .chip.on { color:var(--text); border-color:var(--text); font-weight:600; }
+  .dot { width:9px; height:9px; border-radius:50%; display:inline-block; flex:none; }
+  .imp-High { --imp:var(--imp-high); } .imp-Medium { --imp:var(--imp-med); } .imp-Low { --imp:var(--imp-low); }
+  .imp-Holiday, .imp-Non-Economic { --imp:var(--imp-hol); }
+  .dot.imp { background:var(--imp); }
+  .lvl { display:inline-block; min-width:15px; height:15px; line-height:15px; border-radius:3px; background:var(--imp); color:#fff;
+         font-size:10px; font-weight:700; text-align:center; vertical-align:1px; }
+  .rank-tools { display:flex; gap:14px; align-items:center; flex-wrap:wrap; margin-bottom:10px; }
+  #rank tr[data-id] { cursor:pointer; } #rank tr[data-id]:hover > td { background:var(--accent-subtle); }
+  main > section { min-width:0; max-width:100%; }
+  #rank td.ev-name, #rank th:nth-child(2) { white-space:normal; min-width:220px; text-align:left; }
+  #rank th.sortable { cursor:pointer; user-select:none; white-space:nowrap; }
+  #rank th.sortable:hover { color:var(--accent); }
+  #rank th .arr { color:var(--accent); margin-left:3px; }
+  .rank-tools input[type=search] { width:190px; }
+  .rank-tools input[type=number] { width:64px; }
+  #rank .also { display:block; color:var(--muted); font-size:11px; }
+  .score { display:inline-block; height:8px; background:var(--accent); border-radius:4px; vertical-align:middle; margin-right:6px; }
+  .rk { font-weight:700; font-variant-numeric:tabular-nums; }
+  .next { font-size:13px; } .next b { font-variant-numeric:tabular-nums; }
+  .week { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(170px, 1fr); gap:8px; overflow-x:auto; padding-bottom:6px; }
+  .day { border:1px solid var(--line); border-radius:var(--radius); background:var(--subtle); min-height:160px; display:flex; flex-direction:column; }
+  .day > h3 { margin:0; font-size:13px; padding:6px 8px; border-bottom:1px solid var(--line); background:var(--card);
+              border-radius:var(--radius) var(--radius) 0 0; display:flex; justify-content:space-between; }
+  .day.today { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); }
+  .day.today > h3 { background:var(--accent-subtle); }
+  .day .list { padding:6px; display:flex; flex-direction:column; gap:5px; }
+  .ev { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--imp); border-radius:4px; padding:4px 6px;
+        cursor:pointer; font-size:12px; line-height:1.35; }
+  .ev:hover { border-color:var(--accent); border-left-color:var(--imp); }
+  .ev.sel { box-shadow:0 0 0 2px var(--accent); }
+  /* upcoming vs released: card colour + a text tag (impact keeps the left edge) */
+  :root { --up-bg:#fbefff; --up-line:#d8b9ff; --up-ink:#8250df; --done-bg:#eaeef2; --done-ink:#57606a; }
+  .ev.up { background:var(--up-bg); border-color:var(--up-line); }
+  .ev.past { background:var(--done-bg); color:var(--done-ink); }
+  .ev.past .ti { font-weight:400; }
+  .st { float:right; font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.02em; }
+  .ev.up .st { color:var(--up-ink); } .ev.past .st { color:var(--done-ink); }
+  .ev .act { display:block; font-size:11px; margin-top:2px; }
+  .ev .act b { color:var(--fg); }
+  .key { display:inline-flex; gap:10px; align-items:center; font-size:12px; color:var(--muted); }
+  .key i { display:inline-block; width:14px; height:10px; border-radius:2px; vertical-align:-1px; margin-right:4px; border:1px solid; }
+  #refresh[disabled] { opacity:.6; cursor:progress; }
+  .ev .t { font-variant-numeric:tabular-nums; color:var(--muted); }
+  .ev .c { font-weight:700; margin:0 4px; }
+  .ev .ti { display:block; font-weight:500; }
+  .ev .fp { color:var(--muted); font-size:11px; }
+  .empty { color:var(--muted); font-size:12px; padding:8px; }
+  /* details drawer */
+  #drawer { position:fixed; top:var(--header-h); right:0; bottom:0; width:min(780px, 100vw); background:var(--card);
+            border-left:1px solid var(--line); box-shadow:-8px 0 24px rgba(31,35,40,.12); z-index:40; overflow-y:auto;
+            transform:translateX(105%); transition:transform .18s ease, visibility 0s .18s; visibility:hidden; padding:14px 16px 40px; }
+  #drawer.open { transform:none; visibility:visible; transition:transform .18s ease; }
+  #drawer h2 { margin:0 0 4px; font-size:18px; display:flex; gap:8px; align-items:center; }
+  #drawer h3 { font-size:14px; margin:18px 0 6px; padding-bottom:4px; border-bottom:1px solid var(--line-muted); }
+  .close { position:absolute; top:10px; right:12px; }
+  .meta { color:var(--muted); font-size:13px; }
+  .kv { display:grid; grid-template-columns:repeat(auto-fill, minmax(120px, 1fr)); gap:8px; margin-top:10px; }
+  .kv div { border:1px solid var(--line); border-radius:var(--radius); padding:6px 8px; }
+  .kv span { display:block; font-size:11px; color:var(--muted); } .kv b { font-size:16px; font-variant-numeric:tabular-nums; }
+  ul.imp-list { margin:4px 0; padding-left:18px; font-size:13px; } ul.imp-list li { margin:3px 0; }
+  table.t { width:100%; border-collapse:collapse; font-size:12px; }
+  table.t th, table.t td { padding:4px 6px; border-bottom:1px solid var(--line-muted); text-align:right; white-space:nowrap; }
+  table.t th:first-child, table.t td:first-child { text-align:left; }
+  table.t th { color:var(--muted); font-weight:600; background:var(--subtle); position:sticky; top:0; }
+  .pos { color:var(--green); } .neg { color:var(--red); }
+  .scen { border:1px solid var(--line); border-radius:var(--radius); padding:8px 10px; margin:8px 0; }
+  .scen h4 { margin:0 0 6px; font-size:13px; display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  .prob { display:inline-block; min-width:42px; }
+  .bar { display:inline-block; height:6px; width:60px; background:var(--red-subtle); border-radius:3px; vertical-align:middle; margin-left:4px; overflow:hidden; }
+  .bar i { display:block; height:100%; background:var(--green); border-radius:3px 0 0 3px; }
+  .warn { color:var(--amber); font-size:12px; }
+  .hint { font-size:12px; color:var(--muted); }
+  .legend { display:flex; gap:14px; font-size:12px; color:var(--muted); margin:2px 0 4px; }
+  .legend i { display:inline-block; width:16px; height:0; border-top:2px solid; vertical-align:middle; margin-right:4px; }
+  #chartWrap { position:relative; }
+  #tip { position:absolute; pointer-events:none; background:var(--text); color:#fff; font-size:12px; padding:5px 8px; border-radius:4px;
+         white-space:nowrap; display:none; z-index:2; }
+  .loading { color:var(--muted); padding:20px 0; }
+  #msg { color:var(--red); }
+</style>
+</head>
+<body>
+<header>
+  <h1><span class="logo">₣</span>Forex Bot <span class="crumb">/ News & events</span></h1>
+  <span style="flex:1"></span>
+</header>
+<script src="/static/shell.js?v=25"></script>
+<main>
+  <section id="sec-cal">
+    <h2>Economic calendar · this week</h2>
+    <div class="toolbar">
+      <div class="chips" id="impacts" aria-label="Impact filter"></div>
+      <div class="chips" id="currencies" aria-label="Currency filter"></div>
+      <label>Times in <select id="tz"><option value="IST">IST (UTC+5:30)</option><option value="UTC">UTC</option></select></label>
+      <button id="refresh" title="Download the latest calendar from ForexFactory now and look up the results of released events">↻ Refresh</button>
+      <span class="key"><span><i style="background:var(--up-bg);border-color:var(--up-line)"></i>Upcoming</span>
+        <span><i style="background:var(--done-bg);border-color:#d0d7de"></i>Released</span></span>
+      <span class="next" id="next"></span>
+      <span id="msg"></span>
+    </div>
+    <div class="week" id="week"><div class="loading">Loading the calendar…</div></div>
+    <p class="hint" id="updated"></p>
+  </section>
+
+  <section id="sec-rank">
+    <h2>Market-impact ranking</h2>
+    <div class="rank-tools">
+      <label>Rank by <select id="rankBy"><option value="both">XAUUSD + BTCUSD</option><option value="XAUUSD">XAUUSD</option>
+        <option value="BTCUSD">BTCUSD</option></select></label>
+      <input type="search" id="rkQ" placeholder="Search event…" aria-label="Search events">
+      <span class="chips" id="rkImp" aria-label="Impact filter"></span>
+      <label>Currency <select id="rkCur"><option value="">All</option></select></label>
+      <label>When <select id="rkWhen"><option value="all">Any time</option><option value="week">On this week's calendar</option>
+        <option value="upcoming">Still to come this week</option><option value="released">Released this week</option>
+        <option value="notweek">Not this week</option></select></label>
+      <label title="Hide events scoring below this">Min score <input type="number" id="rkMin" min="0" step="0.1" placeholder="0"></label>
+      <button id="rkReset" title="Clear the ranking filters and sorting">Reset</button>
+      <span class="hint" id="rankInfo"></span>
+    </div>
+    <p class="hint" id="rkCount"></p>
+    <div class="scroll"><table class="t" id="rank"></table></div>
+    <p class="hint">How each event's last ~40 releases moved price in the first hour, measured on your broker's M15 candles.
+      <b>× normal</b> = the first hour's high-low range compared with an ordinary day at the same hour (1.0 = no extra movement).
+      <b>Big move</b> = share of releases where that range was at least 2× normal. <b>|1h|</b> = average size of the price change
+      after one hour, either direction. <b>Score</b> = × normal × (0.5 + big-move share): it rewards events that move the market
+      both hard and often. Covers this week's high/medium events plus the main US releases. Click a row for its details.</p>
+  </section>
+</main>
+
+<aside id="drawer" aria-label="Event details">
+  <button class="close" id="close" title="Close (Esc)">✕</button>
+  <div id="det"></div>
+</aside>
+
+<script>
+const $ = s => document.querySelector(s);
+async function api(path) {
+  const r = await fetch(path);
+  const body = await r.json().catch(() => ({ detail: `Server error ${r.status} ${r.statusText}` }));
+  if (!r.ok) throw new Error(typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail || body));
+  return body;
+}
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) k.startsWith("on") ? e.addEventListener(k.slice(2), v) : e.setAttribute(k, v);
+  for (const k of kids) if (k != null && k !== false) e.append(k instanceof Node ? k : String(k));
+  return e;
+}
+
+const IMPACTS = ["High", "Medium", "Low", "Holiday"];
+const SYMS = ["XAUUSD", "BTCUSD"];
+const st = JSON.parse(localStorage.getItem("newsFilters") || "null") || { imp: ["High", "Medium"], cur: [], tz: "IST" };
+let events = [], selected = null;
+
+// ---------------------------------------------------------------- time helpers (IST = UTC+5:30, no DST)
+const shift = d => st.tz === "IST" ? new Date(d.getTime() + 330 * 60000) : d;
+const pad = n => String(n).padStart(2, "0");
+const hm = iso => { const d = shift(new Date(iso)); return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`; };
+const dayKey = iso => shift(new Date(iso)).toISOString().slice(0, 10);
+const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const dayLabel = k => { const d = new Date(k + "T00:00:00Z"); return `${DOW[d.getUTCDay()]} ${d.getUTCDate()} ${MON[d.getUTCMonth()]}`; };
+const both = iso => { const d = new Date(iso), i = new Date(d.getTime() + 330 * 60000);
+  return `${DOW[i.getUTCDay()]} ${i.getUTCDate()} ${MON[i.getUTCMonth()]} ${pad(i.getUTCHours())}:${pad(i.getUTCMinutes())} IST · ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} UTC`; };
+function until(iso) {
+  let m = Math.round((new Date(iso) - Date.now()) / 60000);
+  if (m < 0) return "released";
+  const d = Math.floor(m / 1440); m -= d * 1440; const h = Math.floor(m / 60); m -= h * 60;
+  return "in " + (d ? `${d}d ` : "") + (d || h ? `${h}h ` : "") + `${m}m`;
+}
+const save = () => localStorage.setItem("newsFilters", JSON.stringify(st));
+
+// ---------------------------------------------------------------- filters
+function chips() {
+  $("#impacts").replaceChildren(...IMPACTS.map(i => el("span", {
+    class: `chip imp-${i} ${st.imp.includes(i) ? "on" : ""}`, role: "button", "aria-pressed": st.imp.includes(i),
+    onclick: () => { st.imp = st.imp.includes(i) ? st.imp.filter(x => x !== i) : [...st.imp, i]; save(); chips(); render(); }
+  }, el("span", { class: "lvl" }, i[0]), i)));
+  const curs = [...new Set(events.map(e => e.currency))].sort((a, b) => (b === "USD") - (a === "USD") || a.localeCompare(b));
+  $("#currencies").replaceChildren(...curs.map(c => el("span", {
+    class: `chip ${!st.cur.length || st.cur.includes(c) ? "on" : ""}`, role: "button",
+    title: "Click to show only some currencies (none selected = all)",
+    onclick: () => { st.cur = st.cur.includes(c) ? st.cur.filter(x => x !== c) : [...st.cur, c]; save(); chips(); render(); }
+  }, c)));
+}
+$("#tz").value = st.tz;
+$("#tz").onchange = () => { st.tz = $("#tz").value; save(); render(); if (selected) openEvent(selected, true); };
+
+const visible = () => events.filter(e => st.imp.includes(e.impact === "Non-Economic" ? "Holiday" : e.impact)
+                                      && (!st.cur.length || st.cur.includes(e.currency)));
+
+// ---------------------------------------------------------------- calendar
+function render() {
+  const ev = visible(), now = Date.now();
+  const keys = [...new Set(events.map(e => dayKey(e.time)))].sort();
+  const today = dayKey(new Date().toISOString());
+  $("#week").replaceChildren(...keys.map(k => {
+    const list = ev.filter(e => dayKey(e.time) === k);
+    const hi = list.filter(e => e.impact === "High").length;
+    return el("div", { class: `day ${k === today ? "today" : ""}` },
+      el("h3", {}, el("span", {}, dayLabel(k), k === today ? " · today" : ""), hi ? el("span", { class: "pill red", title: "High-impact events" }, hi) : ""),
+      el("div", { class: "list" }, ...(list.length ? list.map(e => el("div", {
+        class: `ev imp-${e.impact} ${new Date(e.time) <= now ? "past" : "up"} ${selected === e.id ? "sel" : ""}`,
+        tabindex: 0, role: "button", "data-id": e.id, title: `${e.impact} impact · click for history and market reaction`,
+        onclick: () => openEvent(e.id), onkeydown: x => { if (x.key === "Enter") openEvent(e.id); }
+      }, el("span", { class: "st" }, new Date(e.time) <= now ? "✓ Released" : until(e.time) === "in 0m" ? "now" : (new Date(e.time) - now < 864e5 ? until(e.time) : "Upcoming")),
+         el("span", { class: "t" }, hm(e.time)), " ", el("span", { class: "lvl", title: `${e.impact} impact` }, e.impact[0]), el("span", { class: "c" }, e.currency),
+         el("span", { class: "ti" }, e.title),
+         e.forecast || e.previous ? el("span", { class: "fp" }, `F ${e.forecast || "–"} · P ${e.previous || "–"}`) : "",
+         actualLine(e))) :
+        [el("div", { class: "empty" }, "No events for these filters")])));
+  }));
+  const nx = events.filter(e => e.impact === "High" && new Date(e.time) > now && (!st.cur.length || st.cur.includes(e.currency)))[0];
+  $("#next").replaceChildren(...(nx ? ["Next high-impact: ", el("b", {}, `${nx.currency} ${nx.title}`), ` ${until(nx.time)} (${hm(nx.time)} ${st.tz})`] : []));
+}
+
+// actual figure of a released event (looked up on MQL5 after the release), with the same unit as the forecast
+function actualLine(e) {
+  if (new Date(e.time) > Date.now() || !(e.forecast || e.previous)) return "";
+  if (e.actual == null) return el("span", { class: "act hint" }, checking ? "Actual: checking…" : "Actual: not on MQL5 yet");
+  const unit = ((e.forecast || e.previous).match(/[%KMBT]$/) || [""])[0];
+  const r = e.result && RES[e.result];
+  return el("span", { class: "act" }, "Actual ", el("b", {}, `${e.actual}${unit}`), " ",
+    r ? el("span", { class: `pill ${r[0]}`, title: `For the ${e.currency}, actual vs ${e.vs}` },
+           `${r[1]}${e.result === "inline" ? "" : ` for ${e.currency}`}`) : "");
+}
+let checking = false, checkTimer = null;
+async function load(refresh = false) {
+  const b = $("#refresh");
+  if (refresh) { b.disabled = true; b.textContent = "↻ Refreshing…"; }
+  try {
+    const d = await api(`/api/news/week${refresh ? "?refresh=true" : ""}`);
+    events = d.events; checking = d.checking; $("#msg").textContent = "";
+    $("#updated").textContent = `Calendar: ForexFactory weekly feed, downloaded ${both(d.updated)}` +
+      (checking ? " · looking up results of released events" : d.checked ? ` · results checked ${both(d.checked)}` : "") +
+      ". History and actual figures: MQL5 economic calendar. Market reaction: your broker's M15 candles.";
+    chips(); render(); renderRank();
+    clearTimeout(checkTimer);
+    if (checking) checkTimer = setTimeout(load, 5000);
+  } catch (e) { $("#msg").textContent = e.message; if (!events.length) $("#week").replaceChildren(el("div", { class: "empty" }, e.message)); }
+  finally { b.disabled = false; b.textContent = "↻ Refresh"; }
+}
+$("#refresh").onclick = () => load(true);
+
+// ---------------------------------------------------------------- details
+const fmtPct = v => v == null ? "–" : Math.abs(v) < 0.005 ? "0.00%" : `${v > 0 ? "+" : ""}${v.toFixed(2)}%`;
+const RES = { better: ["green", "Better"], worse: ["red", "Worse"], inline: ["grey", "As expected"] };
+function resultPill(r, cur) {
+  if (!r.result) return el("span", { class: "hint" }, "–");
+  const [c, t] = RES[r.result];
+  return el("span", { class: `pill ${c}`, title: `For the ${cur}, actual vs ${r.vs}` }, t);
+}
+function moveCell(m, h, sym) {
+  if (!m || m[h] == null) return el("td", { class: "hint" }, "–");
+  const v = m[h], usd = m.p0 * v / 100;
+  return el("td", { class: v > 0 ? "pos" : v < 0 ? "neg" : "", title: `${sym}: ${fmtPct(v)} ≈ ${usd >= 0 ? "+" : "−"}$${Math.abs(usd).toFixed(2)} from ${m.p0}` },
+    fmtPct(v));
+}
+
+function scenarioText(g, cur, lower) {
+  if (g === "all") return "Every past release";
+  const w = lower ? { better: "lower", worse: "higher" } : { better: "higher", worse: "lower" };
+  return g === "inline" ? "If it comes in as expected" :
+    `If it comes in ${w[g]} than forecast (${g} for the ${cur})`;
+}
+
+function outlookBlock(d) {
+  const wrap = el("div");
+  const groups = d.outlook.filter(o => o.n > 0);
+  if (!groups.length) return el("p", { class: "hint" }, "No market data around past releases (the broker has no candles for those dates).");
+  for (const o of groups) {
+    if (o.result === "all" && d.has_values) continue;
+    const box = el("div", { class: "scen" },
+      el("h4", {}, o.result !== "all" ? resultPill({ result: o.result, vs: "forecast" }, d.currency) : "",
+        scenarioText(o.result, d.currency, d.lower_is_better), el("span", { class: "hint" }, `· ${o.n} past time${o.n === 1 ? "" : "s"}`)));
+    const t = el("table", { class: "t" }, el("tr", {}, el("th", {}, "Symbol"), ...["15m", "1h", "4h", "1d"].map(h => el("th", {}, `after ${h}`)),
+      el("th", { title: "Average high-low range in the first hour" }, "1h range")));
+    for (const s of d.symbols) {
+      const x = o.symbols[s] || {};
+      t.append(el("tr", {}, el("td", {}, el("b", {}, s)), ...["15m", "1h", "4h", "1d"].map(h => {
+        const v = x[h];
+        if (!v) return el("td", { class: "hint" }, "–");
+        return el("td", { title: `Rose ${v.up}, fell ${v.down} of ${v.n} times. Average ${fmtPct(v.avg)}, average size ${v.avg_abs.toFixed(2)}%` },
+          el("span", { class: "prob" }, `↑${v.p_up}%`), el("span", { class: "bar", "aria-hidden": "true" }, el("i", { style: `width:${v.p_up}%` })),
+          el("br"), el("span", { class: v.avg > 0 ? "pos" : v.avg < 0 ? "neg" : "" }, `avg ${fmtPct(v.avg)}`));
+      }), el("td", {}, x.range1h == null ? "–" : `${x.range1h.toFixed(2)}%`)));
+    }
+    box.append(t);
+    if (o.n < 5) box.append(el("div", { class: "warn" }, `⚠ Only ${o.n} past case${o.n === 1 ? "" : "s"}: treat these percentages as a rough hint, not a probability.`));
+    else box.append(el("div", { class: "hint" }, summary(o, d)));
+    wrap.append(box);
+  }
+  return wrap;
+}
+function summary(o, d) {
+  const parts = [];
+  for (const s of d.symbols.slice(0, 2)) {
+    const v = (o.symbols[s] || {})["1h"]; if (!v) continue;
+    const dir = v.p_up >= 50 ? ["rose", v.p_up] : ["fell", 100 - v.p_up];
+    parts.push(`${s} ${dir[0]} within 1 hour in ${dir[1]}% of these ${v.n} cases (average ${fmtPct(v.avg)})`);
+  }
+  const lean = parts.length ? parts.join("; ") + "." : "";
+  return lean + " Near 50% means no reliable direction: expect a fast move either way and wider spreads.";
+}
+
+function chart(d) {
+  const pts = d.releases.filter(r => r.actual != null).slice().reverse();
+  if (pts.length < 2) return null;
+  const W = 620, H = 180, L = 46, R = 10, T = 10, B = 24;
+  const vals = pts.flatMap(r => [r.actual, r.forecast].filter(v => v != null));
+  let lo = Math.min(...vals), hi = Math.max(...vals); if (lo === hi) { lo -= 1; hi += 1; }
+  const pad_ = (hi - lo) * .08; lo -= pad_; hi += pad_;
+  const x = i => L + (W - L - R) * (pts.length === 1 ? .5 : i / (pts.length - 1)), y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  const ns = "http://www.w3.org/2000/svg", s = (t, a) => { const e = document.createElementNS(ns, t); for (const k in a) e.setAttribute(k, a[k]); return e; };
+  const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%", role: "img", "aria-label": `${d.title}: actual vs forecast` });
+  for (let k = 0; k <= 4; k++) {
+    const v = lo + (hi - lo) * k / 4, yy = y(v);
+    svg.append(s("line", { x1: L, x2: W - R, y1: yy, y2: yy, stroke: "#d8dee4", "stroke-width": 1 }));
+    const tx = s("text", { x: L - 6, y: yy + 4, "text-anchor": "end", "font-size": 10, fill: "#656d76" }); tx.textContent = +v.toFixed(2); svg.append(tx);
+  }
+  if (lo < 0 && hi > 0) svg.append(s("line", { x1: L, x2: W - R, y1: y(0), y2: y(0), stroke: "#8c959f", "stroke-width": 1 }));
+  [0, Math.floor((pts.length - 1) / 2), pts.length - 1].forEach(i => {
+    const tx = s("text", { x: x(i), y: H - 6, "text-anchor": i === 0 ? "start" : i === pts.length - 1 ? "end" : "middle", "font-size": 10, fill: "#656d76" });
+    tx.textContent = pts[i].date; svg.append(tx);
+  });
+  const path = key => pts.map((r, i) => r[key] == null ? null : [x(i), y(r[key])]).filter(Boolean).map((p, i) => `${i ? "L" : "M"}${p[0]},${p[1]}`).join("");
+  svg.append(s("path", { d: path("forecast"), fill: "none", stroke: "var(--s-fcst)", "stroke-width": 2, "stroke-dasharray": "5 4" }));
+  svg.append(s("path", { d: path("actual"), fill: "none", stroke: "var(--s-actual)", "stroke-width": 2 }));
+  pts.forEach((r, i) => svg.append(s("circle", { cx: x(i), cy: y(r.actual), r: 3.5, fill: "var(--s-actual)", stroke: "#fff", "stroke-width": 1.5 })));
+  const cross = s("line", { y1: T, y2: H - B, stroke: "#8c959f", "stroke-width": 1, visibility: "hidden" }); svg.append(cross);
+  const wrap = el("div", { id: "chartWrap" }, svg), tip = el("div", { id: "tip" }); wrap.append(tip);
+  svg.addEventListener("mousemove", ev => {
+    const b = svg.getBoundingClientRect(), px = (ev.clientX - b.left) / b.width * W;
+    const i = Math.max(0, Math.min(pts.length - 1, Math.round((px - L) / ((W - L - R) / Math.max(1, pts.length - 1)))));
+    const r = pts[i]; cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); cross.setAttribute("visibility", "visible");
+    tip.textContent = `${r.date} · actual ${r.actual} · forecast ${r.forecast ?? "–"} · previous ${r.previous ?? "–"}${r.result ? " · " + RES[r.result][1] : ""}`;
+    tip.style.display = "block"; tip.style.left = Math.min(b.width - tip.offsetWidth, Math.max(0, x(i) / W * b.width - tip.offsetWidth / 2)) + "px"; tip.style.top = "-26px";
+  });
+  svg.addEventListener("mouseleave", () => { tip.style.display = "none"; cross.setAttribute("visibility", "hidden"); });
+  return wrap;
+}
+
+async function openEvent(id, keep) {
+  selected = id; render();
+  const e = events.find(x => x.id === id);
+  $("#drawer").classList.add("open");
+  if (!keep) $("#det").replaceChildren(el("h2", {}, e ? e.title : "Event"), el("div", { class: "loading" }, "Loading history and market reaction… (first time can take a few seconds)"));
+  let d;
+  try { d = await api(`/api/news/event/${id}?symbols=${SYMS.join(",")}`); }
+  catch (x) { $("#det").replaceChildren(el("h2", {}, e?.title || ""), el("p", { id: "msg" }, x.message)); return; }
+  if (selected !== id) return;
+  const box = $("#det"); box.replaceChildren();
+  box.append(el("h2", {}, el("span", { class: `lvl imp-${d.impact}` }, d.impact[0]), `${d.currency} · ${d.title}`),
+    el("div", { class: "meta" }, ...(d.upcoming ? [`${d.impact} impact · ${both(d.time)} · `, el("b", {}, until(d.time))]
+      : [`Not on this week's calendar · usually released at ${both(d.time).split(" ").slice(3).join(" ")}`])),
+    el("div", { class: "kv" },
+      el("div", {}, el("span", {}, "Forecast"), el("b", {}, d.forecast || "–")),
+      el("div", {}, el("span", {}, "Previous"), el("b", {}, d.previous || "–")),
+      el("div", {}, el("span", {}, `Good for ${d.currency} when`), el("b", {}, d.lower_is_better ? "lower" : "higher")),
+      d.latest ? el("div", { title: `Released: actual vs ${d.latest.vs || "forecast"}` }, el("span", {}, "Actual"),
+        el("b", {}, d.latest.actual, " "), resultPill(d.latest, d.currency)) : "",
+      d.expected ? el("div", { title: "What the forecast itself implies, compared with the previous release" }, el("span", {}, "Forecast vs previous"),
+        el("b", {}, d.expected === "inline" ? "unchanged" : `${d.expected} for ${d.currency}`)) : ""));
+  if (d.about) {
+    box.append(el("h3", {}, "What it is"), el("p", { style: "font-size:13px;margin:4px 0" }, (d.about.description || "–").replace(/([^.!?])$/, "$1…")),
+      el("div", { class: "hint" }, d.about.source ? `Source: ${d.about.source}` : "", d.about.sector ? ` · Sector: ${d.about.sector}` : "", " · ",
+        el("a", { href: d.about.url, target: "_blank", rel: "noopener noreferrer" }, "MQL5 page")));
+  }
+  box.append(el("h3", {}, "What it moves"), el("ul", { class: "imp-list" }, ...d.impacts.map(t => el("li", {}, t))));
+  if (d.note) { box.append(el("p", { class: "hint" }, d.note)); return; }
+  if (d.basis) box.append(el("p", { class: "hint" }, `ℹ ${d.basis}.`));
+
+  box.append(el("h3", {}, d.has_values ? "If it happens again: how the market moved after each outcome" : "How the market moved after past releases"),
+    el("p", { class: "hint" }, `From the last ${d.releases.length} releases. ↑% = share of times price was higher after that long; avg = average change. ` +
+      "Past behaviour, not a guarantee: the surprise size, the rest of the news and the market's positioning all matter."),
+    outlookBlock(d));
+
+  const c = d.has_values ? chart(d) : null;
+  if (c) box.append(el("h3", {}, "Actual vs forecast over time"),
+    el("div", { class: "legend" }, el("span", {}, el("i", { style: "border-color:var(--s-actual)" }), "Actual"),
+      el("span", {}, el("i", { style: "border-color:var(--s-fcst);border-top-style:dashed" }), "Forecast")), c);
+
+  box.append(el("h3", {}, "Release history and market reaction"));
+  const cols = d.symbols.flatMap(s => [`${s} 1h`, `${s} 4h`]);
+  const t = el("table", { class: "t" }, el("tr", {}, el("th", {}, `Released (${st.tz})`), ...(d.has_values ? ["Actual", "Forecast", "Previous", "Result"] : []).map(h => el("th", {}, h)),
+    ...cols.map(h => el("th", {}, h))));
+  for (const r of d.releases) {
+    const dd = shift(new Date(r.time));
+    t.append(el("tr", {}, el("td", {}, `${dd.toISOString().slice(0, 10)} ${pad(dd.getUTCHours())}:${pad(dd.getUTCMinutes())}`),
+      ...(d.has_values ? [el("td", {}, r.actual ?? "–"), el("td", {}, r.forecast ?? "–"), el("td", {}, r.previous ?? "–"), el("td", {}, resultPill(r, d.currency))] : []),
+      ...d.symbols.flatMap(s => [moveCell(r.moves?.[s], "1h", s), moveCell(r.moves?.[s], "4h", s)])));
+  }
+  box.append(el("div", { class: "scroll", style: "max-height:420px;overflow:auto" }, t),
+    el("p", { class: "hint" }, "Hover a move for its $ size. Moves are measured from the close of the candle just before the release. " +
+      "Result: actual vs forecast (vs previous when no forecast was published), judged for the currency."));
+}
+
+$("#close").onclick = () => { $("#drawer").classList.remove("open"); selected = null; render(); };
+document.addEventListener("keydown", e => { if (e.key === "Escape" && selected) $("#close").click(); });
+
+// ---------------------------------------------------------------- impact ranking
+let rank = null, rankTimer = null;
+const symScore = p => p ? p.intensity * (0.5 + p.big_pct / 100) : null;
+function rankScore(it) {
+  const by = $("#rankBy").value;
+  return by === "both" ? it.score : symScore(it.symbols[by]) ?? -1;
+}
+// ranking filters and sort, kept between visits
+const rk = Object.assign({ q: "", imp: ["High", "Medium"], cur: "", when: "all", min: "", sort: "score", dir: -1 },
+                         JSON.parse(localStorage.getItem("rankFilters") || "{}"));
+const saveRk = () => localStorage.setItem("rankFilters", JSON.stringify(rk));
+function rankFilters() {
+  $("#rkImp").replaceChildren(...["High", "Medium"].map(i => el("span", {
+    class: `chip imp-${i} ${rk.imp.includes(i) ? "on" : ""}`, role: "button", "aria-pressed": rk.imp.includes(i),
+    onclick: () => { rk.imp = rk.imp.includes(i) ? rk.imp.filter(x => x !== i) : [...rk.imp, i]; saveRk(); rankFilters(); renderRank(); }
+  }, el("span", { class: "lvl" }, i[0]), i)));
+  const curs = [...new Set((rank?.items || []).map(it => it.currency))].sort((a, b) => (b === "USD") - (a === "USD") || a.localeCompare(b));
+  $("#rkCur").replaceChildren(el("option", { value: "" }, "All"), ...curs.map(c => el("option", { value: c }, c)));
+  $("#rkCur").value = curs.includes(rk.cur) ? rk.cur : "";
+  $("#rkQ").value = rk.q; $("#rkWhen").value = rk.when; $("#rkMin").value = rk.min;
+}
+function whenOk(it) {
+  const onCal = events.filter(e => e.currency === it.currency && (e.id === it.id || e.title === it.title));
+  const up = onCal.some(e => new Date(e.time) > Date.now()), done = onCal.some(e => new Date(e.time) <= Date.now());
+  return rk.when === "all" || (rk.when === "week" && onCal.length) || (rk.when === "upcoming" && up)
+      || (rk.when === "released" && done) || (rk.when === "notweek" && !onCal.length);
+}
+// value used to sort by a column
+function sortVal(it, key) {
+  if (key === "score") return rankScore(it);
+  if (key === "event") return `${it.currency} ${it.title}`.toLowerCase();
+  if (key === "next") return it.next ? Date.parse(it.next) : Infinity;
+  if (key === "releases") return it.releases;
+  const [sym, f] = key.split(":"), p = it.symbols[sym];
+  return p ? (p[f] ?? -Infinity) : -Infinity;
+}
+function renderRank() {
+  if (!rank) return;
+  const syms = rank.symbols || SYMS;
+  // rank number = position by score, whatever the filters and sort
+  const byScore = rank.items.slice().sort((a, b) => rankScore(b) - rankScore(a));
+  const pos = new Map(byScore.map((it, i) => [it.id, i + 1]));
+  const q = rk.q.trim().toLowerCase(), min = parseFloat(rk.min);
+  const items = byScore.filter(it => rk.imp.includes(it.impact === "High" ? "High" : "Medium")
+      && (!rk.cur || it.currency === rk.cur)
+      && (!q || [it.title, it.currency, ...(it.also || [])].join(" ").toLowerCase().includes(q))
+      && (isNaN(min) || rankScore(it) >= min) && whenOk(it))
+    .sort((a, b) => { const x = sortVal(a, rk.sort), y = sortVal(b, rk.sort);
+      return (x < y ? -1 : x > y ? 1 : 0) * rk.dir || rankScore(b) - rankScore(a); });
+  const top = Math.max(...byScore.map(rankScore), 1);
+  const th = (key, label, title, defDir = -1) => el("th", { class: "sortable", title: (title ? title + " · " : "") + "click to sort",
+      "aria-sort": rk.sort === key ? (rk.dir > 0 ? "ascending" : "descending") : "none",
+      onclick: () => { if (rk.sort === key) rk.dir = -rk.dir; else { rk.sort = key; rk.dir = defDir; } saveRk(); renderRank(); } },
+    label, rk.sort === key ? el("span", { class: "arr" }, rk.dir > 0 ? "▲" : "▼") : "");
+  const head = el("tr", {}, el("th", { title: "Position by score" }, "#"), th("event", "Event", "", 1), th("next", "Next", "", 1),
+    th("score", "Score"),
+    ...syms.flatMap(s => [th(`${s}:intensity`, `${s} × normal`, "First-hour range vs an ordinary day at the same hour"),
+      th(`${s}:big_pct`, "big move", "Share of releases with a first hour ≥ 2× normal"),
+      th(`${s}:avg_abs_1h`, "|1h|", "Average size of the 1-hour change")]),
+    th("releases", "Releases"));
+  $("#rank").replaceChildren(head, ...items.map(it => el("tr", { "data-id": it.id, onclick: () => openEvent(it.id), title: "Click for details" },
+    el("td", { class: "rk" }, pos.get(it.id)),
+    el("td", { class: `ev-name imp-${it.impact}` }, el("span", { class: "lvl" }, it.impact[0]), ` ${it.currency} · ${it.title}`,
+      it.also.length ? el("span", { class: "also" }, "same release: " + it.also.join(", ")) : ""),
+    el("td", {}, it.next ? `${dayLabel(dayKey(it.next))} ${hm(it.next)}` : el("span", { class: "hint" }, "not this week")),
+    el("td", {}, el("span", { class: "score", style: `width:${Math.max(2, rankScore(it) / top * 70)}px` }), rankScore(it).toFixed(2)),
+    ...syms.flatMap(s => { const p = it.symbols[s];
+      return p ? [el("td", {}, `×${p.intensity.toFixed(2)}`), el("td", {}, `${p.big_pct}%`), el("td", {}, p.avg_abs_1h == null ? "–" : `${p.avg_abs_1h.toFixed(2)}%`)]
+               : [el("td", { class: "hint" }, "–"), el("td", { class: "hint" }, "–"), el("td", { class: "hint" }, "–")]; }),
+    el("td", {}, it.releases))));
+  if (!items.length) $("#rank").append(el("tr", {}, el("td", { colspan: 99, class: "hint" }, rank.running ? "Measuring…" : "No events match these filters.")));
+  $("#rkCount").textContent = rank.items.length ? `Showing ${items.length} of ${rank.items.length} events` : "";
+}
+$("#rkQ").oninput = () => { rk.q = $("#rkQ").value; saveRk(); renderRank(); };
+$("#rkCur").onchange = () => { rk.cur = $("#rkCur").value; saveRk(); renderRank(); };
+$("#rkWhen").onchange = () => { rk.when = $("#rkWhen").value; saveRk(); renderRank(); };
+$("#rkMin").oninput = () => { rk.min = $("#rkMin").value; saveRk(); renderRank(); };
+$("#rkReset").onclick = () => { Object.assign(rk, { q: "", imp: ["High", "Medium"], cur: "", when: "all", min: "", sort: "score", dir: -1 });
+  saveRk(); rankFilters(); renderRank(); };
+rankFilters();
+async function loadRank() {
+  clearTimeout(rankTimer);
+  try {
+    rank = await api(`/api/news/ranking?symbols=${SYMS.join(",")}`);
+    $("#rankInfo").textContent = rank.running ? `Measuring past market reactions… ${rank.done}/${rank.total || "?"} events (first run takes a minute or two)`
+      : rank.error ? `Last update failed: ${rank.error}` : rank.ts ? `Updated ${both(new Date(rank.ts * 1000).toISOString())}` : "";
+    rankFilters(); renderRank();
+    if (rank.running) rankTimer = setTimeout(loadRank, 4000);
+  } catch (e) { $("#rankInfo").textContent = e.message; }
+}
+$("#rankBy").onchange = renderRank;
+
+load();
+loadRank();
+{ const ev = new URLSearchParams(location.search).get("event"); if (ev) openEvent(ev); }
+setInterval(load, 10 * 60 * 1000);
+setInterval(render, 60 * 1000);
+</script>
+</body>
+</html>

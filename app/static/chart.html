@@ -35,6 +35,17 @@
   .mk-range { display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; font-size:12px; color:var(--muted); margin-top:6px; }
   .mk-msg { position:absolute; inset:0; display:grid; place-items:center; background:rgba(255,255,255,.85); font-weight:600;
             color:var(--muted); text-align:center; padding:20px; }
+  /* news flags: hover popup */
+  .news-tip { position:absolute; z-index:5; width:330px; max-height:70%; overflow:auto; background:#fff; border:1px solid var(--line);
+              border-radius:8px; box-shadow:0 8px 24px rgba(31,35,40,.16); padding:8px 10px; font-size:12px; pointer-events:none; }
+  .news-tip .nt { padding:6px 0; border-top:1px solid var(--line); } .news-tip .nt:first-of-type { border-top:0; padding-top:2px; }
+  .news-tip .nh { font-weight:600; font-size:12.5px; }
+  .news-tip .nl { display:inline-block; min-width:15px; height:15px; line-height:15px; border-radius:3px; color:#fff; font-size:10px;
+                  font-weight:700; text-align:center; margin-right:5px; }
+  .news-tip .nm { color:var(--muted); margin-top:2px; }
+  .news-tip .nv { margin-top:3px; font-variant-numeric:tabular-nums; } .news-tip .nv b { margin-right:8px; }
+  .news-tip .pill { font-size:10.5px; }
+  .news-tip .nf { color:var(--muted); font-size:11px; margin-top:4px; }
   .mk-msg.err { color:var(--red-emphasis); }
   .legend { display:flex; gap:16px; flex-wrap:wrap; font-size:12px; color:var(--muted); margin-top:8px; }
   .legend span { display:inline-flex; align-items:center; gap:5px; }
@@ -57,7 +68,7 @@
   <h1><span class="logo">₣</span>Forex Bot <span class="crumb">/ Chart</span></h1>
   <span style="flex:1"></span>
 </header>
-<script src="/static/shell.js?v=23"></script>
+<script src="/static/shell.js?v=25"></script>
 <main>
   <section id="sec-chart">
     <h2>Market chart <span class="muted" id="mkTitle"></span></h2>
@@ -83,12 +94,17 @@
           <option value="2000">2,000 candles</option><option value="5000">5,000 candles</option></select></label>
       <label style="font-size:12.5px;color:var(--muted)">Strategy
         <select id="strat" title="Draw a strategy's lines and its BUY / SELL signals on the chart"><option value="">None</option></select></label>
+      <label style="font-size:12.5px;color:var(--muted)">News
+        <select id="newsLvl" title="Mark economic news releases on the chart; hover a flag for details, click it for the full history">
+          <option value="">Off</option><option value="High">High impact</option><option value="Medium">High + medium</option>
+          <option value="Low">All</option></select></label>
       <div class="chips" id="layers"></div>
     </div>
     <div class="mk-wrap">
       <canvas id="mk" aria-label="Candle chart with volume profile and order book"></canvas>
       <canvas id="nav" aria-label="Time range slider: drag the window or its edges"></canvas>
       <div class="mk-msg" id="mkMsg">Loading…</div>
+      <div class="news-tip" id="newsTip" hidden></div>
     </div>
     <div class="mk-range"><span id="rangeTxt"></span>
       <span>Wheel = zoom · drag = pan · double-click = back to latest · drag the window or its edges in the slider below the chart</span></div>
@@ -151,6 +167,6 @@
 <script src="/static/common.js?v=18"></script>
 <script src="/static/datatable.js?v=16"></script>
 <script src="/static/symbols.js?v=14"></script>
-<script src="/static/chart.js?v=4"></script>
+<script src="/static/chart.js?v=5"></script>
 </body>
 </html>

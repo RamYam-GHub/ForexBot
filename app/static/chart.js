@@ -12,6 +12,9 @@
                   ["abs", "Absorption", C.abs], ["exh", "Exhaustion", C.exh],
                   ["walls", "Liquidity walls", C.ask], ["prof", "Volume profile", "#6e7781"], ["book", "Order book", C.bid]];
   const AX = 74, TOP = 22, VOL_H = 78, TIME_H = 22, GAP = 6, MIN_N = 20, POLL_MS = 2000, IND_H = 64;
+  const NEWS_COL = { High: "#cf222e", Medium: "#bf8700", Low: "#0969da", Holiday: "#8c959f" };
+  const NEWS_RANK = { High: 3, Medium: 2, Low: 1, Holiday: 0 };
+  const TF_SEC = { M1: 60, M5: 300, M15: 900, M30: 1800, H1: 3600, H4: 14400, D1: 86400 };
   const W_AVG = 20;                                        // bars in the volume / range averages
 
   const get = k => localStorage.getItem("mk." + k);
@@ -106,6 +109,87 @@
     sym = v; put("symbol", sym); load(true);
   };
 
+  // ------------------------------------------------------------------ economic news markers
+  let newsLvl = get("news") ?? "Medium", NEWS = [], newsKey = "", newsT = 0, newsSeq = 0, newsHits = [], newsTimer = null;
+  $("#newsLvl").value = newsLvl;
+  $("#newsLvl").onchange = e => { newsLvl = e.target.value; put("news", newsLvl); newsKey = ""; loadNews(); };
+  // currencies whose news moves this symbol: its two halves; gold, crypto and indices trade against USD
+  const CURS = ["USD", "EUR", "GBP", "JPY", "AUD", "NZD", "CAD", "CHF", "CNY"];
+  const symCurs = () => { const u = sym.toUpperCase().replace(/[^A-Z]/g, ""), a = [u.slice(0, 3), u.slice(3, 6)].filter(c => CURS.includes(c));
+    return a.length ? [...new Set(a)] : ["USD"]; };
+  async function loadNews() {
+    clearTimeout(newsTimer);
+    if (!newsLvl || !B || !len()) { NEWS = []; draw(); return; }
+    const end = Math.max(B.t[len() - 1] + TF_SEC[tf], Date.now() / 1000);
+    const key = `${sym}|${tf}|${B.t[0]}|${newsLvl}`;
+    if (key === newsKey && Date.now() - newsT < 5 * 60e3) return;     // re-read every 5 minutes for new results
+    newsKey = key; newsT = Date.now();
+    const my = ++newsSeq;
+    try {
+      const d = await api(`/api/news/markers?start=${B.t[0]}&end=${Math.ceil(end)}&currencies=${symCurs().join(",")}`);
+      if (my !== newsSeq) return;
+      NEWS = d.items;
+      if (d.building) { newsKey = ""; newsTimer = setTimeout(loadNews, 10000); }   // past releases still being collected
+    } catch (e) { NEWS = []; newsKey = ""; }
+    draw();
+  }
+  // releases grouped per candle; a release falls in the candle that contains its time
+  function newsGroups() {
+    if (!newsLvl || !NEWS.length || !B) return [];
+    const min = NEWS_RANK[newsLvl], step = TF_SEC[tf], n = len(), groups = new Map();
+    for (const m of NEWS) {
+      if ((NEWS_RANK[m.impact] ?? 0) < min) continue;
+      const t = Date.parse(m.time) / 1000;
+      let lo = 0, hi = n - 1;
+      if (t < B.t[0]) continue;
+      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (B.t[mid] <= t) lo = mid; else hi = mid - 1; }
+      if (t >= B.t[lo] + step) continue;            // in a gap (weekend, market closed) or after the last candle
+      if (!groups.has(lo)) groups.set(lo, []);
+      groups.get(lo).push(m);
+    }
+    return [...groups].map(([i, list]) => ({ i, list: list.sort((a, b) => (NEWS_RANK[b.impact] ?? 0) - (NEWS_RANK[a.impact] ?? 0)) }));
+  }
+  const tipFmt = iso => { const d = new Date(iso);
+    return `${d.toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} (your time) · ` +
+           `${d.toISOString().slice(11, 16)} UTC`; };
+  const numU = (v, ref) => v == null || v === "" ? "–" : typeof v === "number" ? v + ((String(ref || "").match(/[%KMBT]$/) || [""])[0]) : v;
+  // price change from the candle before the release to one hour later (only on charts of 1 hour or less)
+  function moveAfter(i, iso) {
+    if (TF_SEC[tf] > 3600 || i < 1) return null;
+    const t = Date.parse(iso) / 1000 + 3600;
+    if (t > B.t[len() - 1] + TF_SEC[tf]) return null;
+    let j = i; while (j + 1 < len() && B.t[j + 1] + TF_SEC[tf] <= t) j++;
+    const p0 = B.c[i - 1], p1 = B.c[j];
+    return { pct: (p1 - p0) / p0 * 100, abs: p1 - p0, hi: Math.max(...B.h.slice(i, j + 1)), lo: Math.min(...B.l.slice(i, j + 1)), p0 };
+  }
+  const RES = { better: ["green", "Better"], worse: ["red", "Worse"], inline: ["grey", "As expected"] };
+  function showNewsTip(hit, mx, my) {
+    const tip = $("#newsTip");
+    if (!hit) { tip.hidden = true; return; }
+    const now = Date.now(), first = hit.list[0];
+    const mv = Date.parse(first.time) <= now ? moveAfter(hit.i, first.time) : null;
+    tip.replaceChildren(...hit.list.map(m => {
+      const up = Date.parse(m.time) > now, ref = m.forecast || m.previous;
+      const r = m.result && RES[m.result];
+      return el("div", { class: "nt" },
+        el("div", { class: "nh" }, el("span", { class: "nl", style: `background:${NEWS_COL[m.impact] || "#8c959f"}` }, (m.impact || "?")[0]),
+          `${m.currency} · ${m.title}`),
+        el("div", { class: "nm" }, tipFmt(m.time), up ? " · upcoming" : ""),
+        m.basis ? "" : el("div", { class: "nv" },
+          el("span", {}, "Forecast ", el("b", {}, numU(m.forecast, ref))), el("span", {}, "Previous ", el("b", {}, numU(m.previous, ref))),
+          up ? "" : el("span", {}, "Actual ", el("b", {}, numU(m.actual, ref))),
+          r ? el("span", { class: `pill ${r[0]}`, title: `For the ${m.currency}, actual vs ${m.vs}` }, `${r[1]} for ${m.currency}`) : ""));
+    }),
+      mv ? el("div", { class: "nf" }, `${sym} in the hour after: ${mv.pct >= 0 ? "+" : ""}${mv.pct.toFixed(2)}% (${mv.abs >= 0 ? "+" : ""}${fmt(mv.abs)}), ` +
+           `range ${fmt(mv.lo)} – ${fmt(mv.hi)}`) : "",
+      el("div", { class: "nf" }, "Click the flag for past results and how the market reacted →"));
+    tip.hidden = false;
+    const W = cv.clientWidth, w = tip.offsetWidth, h = tip.offsetHeight;
+    tip.style.left = `${mx + 16 + w > W ? Math.max(4, mx - 16 - w) : mx + 16}px`;
+    tip.style.top = `${Math.max(4, Math.min(my - 10, cv.clientHeight - h - 4))}px`;
+  }
+  const newsHitAt = (x, y) => newsHits.find(h => x >= h.x0 && x <= h.x1 && y >= h.y0 && y <= h.y1);
+
   // ------------------------------------------------------------------ data
   async function load(reset) {
     const my = ++seq;
@@ -128,6 +212,7 @@
       msg(n ? "" : "No candles for " + sym + " " + tf);
       renderTop(); draw(); renderEvents(); renderBook();
       if (strat) loadStrategy();
+      loadNews();
     } catch (e) {
       if (my !== seq) return;
       if (reset || !D) { D = B = A = null; msg(e.message, true); renderTop(); renderBook(); draw(); }
@@ -618,6 +703,24 @@
       if (ev.type === "exh" && on.exh) tri(ctx, x, base + (above ? -12 : 12), 6, C.exh, above);
     });
 
+    // economic news: a dashed line through the release candle and a flag at the top (hover = details)
+    newsHits = [];
+    newsGroups().forEach(gp => {
+      if (gp.i < view.s || gp.i >= e) return;
+      const x = Math.round(X(gp.i)) + .5, top = gp.list[0], col = NEWS_COL[top.impact] || "#8c959f";
+      const up = Date.parse(top.time) > Date.now();
+      ctx.strokeStyle = col; ctx.globalAlpha = up ? .9 : .45; ctx.setLineDash([2, 3]);
+      line(ctx, x, g.mainT + 16, x, g.volB); ctx.setLineDash([]); ctx.globalAlpha = 1;
+      const txt = top.impact[0] + (gp.list.length > 1 ? gp.list.length : "");
+      ctx.font = "700 10px " + getComputedStyle(document.body).fontFamily;
+      const w = Math.max(15, ctx.measureText(txt).width + 7), y0 = g.mainT;
+      ctx.fillStyle = col; ctx.fillRect(x - w / 2, y0, w, 15);
+      if (up) { ctx.strokeStyle = "#fff"; ctx.setLineDash([2, 2]); ctx.strokeRect(x - w / 2 + 1.5, y0 + 1.5, w - 3, 12); ctx.setLineDash([]); }
+      ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(txt, x, y0 + 8);
+      ctx.font = "11px " + getComputedStyle(document.body).fontFamily;
+      newsHits.push({ x0: x - Math.max(w / 2, 6), x1: x + Math.max(w / 2, 6), y0: y0 - 2, y1: y0 + 17, line: x, ...gp });
+    });
+
     // live price
     if (D) {
       ctx.setLineDash([3, 3]);
@@ -702,8 +805,13 @@
       }
     }
 
+    // news popup: over a flag, or right on a news line
+    const nh = mouse && !drag ? (newsHitAt(mouse.x, mouse.y) ||
+      (mouse.y > g.mainT && mouse.y < g.volB ? newsHits.find(h => Math.abs(mouse.x - h.line) <= 3) : null)) : null;
+    showNewsTip(nh, mouse?.x, mouse?.y);
+    cv.style.cursor = drag ? "grabbing" : nh && newsHitAt(mouse.x, mouse.y) ? "pointer" : "";
     // crosshair + tooltip
-    if (mouse && !drag && mouse.x < g.x1 && mouse.y < g.volB) {
+    if (mouse && !drag && !nh && mouse.x < g.x1 && mouse.y < g.volB) {
       const i = Math.max(view.s, Math.min(e - 1, view.s + Math.floor(mouse.x / bw)));
       ctx.strokeStyle = C.cross; ctx.setLineDash([4, 4]);
       line(ctx, Math.round(X(i)) + .5, g.mainT, Math.round(X(i)) + .5, g.volB);
@@ -870,6 +978,8 @@
     clampView(); after();
   }, { passive: false });
   cv.addEventListener("pointerdown", ev => {
+    const hit = newsHitAt(ev.offsetX, ev.offsetY);
+    if (hit) { location.href = `/news?event=${encodeURIComponent(hit.list[0].id)}`; return; }   // flag: open its history
     if (!B || ev.offsetX > geom().x1) return;
     drag = { x: ev.clientX, s: view.s };
     cv.setPointerCapture(ev.pointerId);
@@ -886,7 +996,7 @@
   const endDrag = () => { if (drag) { drag = null; cv.style.cursor = ""; renderEvents(); } };
   cv.addEventListener("pointerup", endDrag);
   cv.addEventListener("pointercancel", endDrag);
-  cv.addEventListener("pointerleave", () => { mouse = null; draw(); });
+  cv.addEventListener("pointerleave", () => { mouse = null; $("#newsTip").hidden = true; draw(); });
   cv.addEventListener("dblclick", () => { view.n = Math.min(150, len()); view.s = len() - view.n; clampView(); after(); });
 
   // ------------------------------------------------------------------ interaction: time range slider
