@@ -294,3 +294,10 @@ body.auth-page { background: linear-gradient(160deg, #f6f8fa 0%, #eef4ff 100%); 
 .kill-dlg h2 { margin: 0 0 8px; padding: 0; background: none; border: 0; }
 .dlg-body h3 { font-size: 14px; margin: 16px 0 8px; }
 .targets label, label.row { flex-direction: row; align-items: center; gap: 8px; }
+
+/* header text-size control */
+.hdr-zoom { display: inline-flex; margin-left: 6px; }
+.hdr-zoom .hdr-btn { padding-left: 8px; padding-right: 8px; border-radius: 0; margin: 0 !important; font-variant-numeric: tabular-nums; }
+.hdr-zoom .hdr-btn:first-child { border-radius: var(--radius) 0 0 var(--radius); }
+.hdr-zoom .hdr-btn:last-child { border-radius: 0 var(--radius) var(--radius) 0; }
+.hdr-zoom .hdr-btn + .hdr-btn { margin-left: -1px !important; }

@@ -25,6 +25,7 @@ from app.history import build_history
 from app.indicators import atr
 from app.models import TIMEFRAME_SECONDS, BotConfig, BotSettings, Side, resolve_stops
 from app.news import News
+from app.orderflow import Binance, binance_pair
 from app.notifier import TelegramNotifier, esc
 from app.storage import BotStore
 from app.app_settings import AppSettings
@@ -579,6 +580,7 @@ def _parse_date(s: str) -> datetime:
 
 # ------------------------------------------------------------------ economic calendar
 news = News(settings.data_dir, broker)
+binance = Binance()
 
 
 @app.get("/api/news/week", dependencies=[api])
@@ -670,9 +672,32 @@ def market_chart(symbol: str, timeframe: str = "M15", bars: int = 500):
         book = broker.market_book(symbol)
     except Exception:
         book = None
+    book_src = {"source": "broker"} if book is not None else None
+    pair = binance_pair(symbol)
+    if not book and pair:          # crypto: Binance's free public order book, lined up with the broker's price
+        try:
+            book, book_src = binance.book(pair, (tick.bid + tick.ask) / 2)
+        except Exception as e:
+            logging.getLogger("api").info("binance book %s: %s", pair, e)
     return {"symbol": symbol, "timeframe": timeframe, "digits": info.digits, "pip": info.pip,
             "bid": tick.bid, "ask": tick.ask, "time": tick.time.isoformat(),
-            "bars": out, "day": day, "book": book, "broker": settings.broker}
+            "bars": out, "day": day, "book": book, "book_src": book_src, "broker": settings.broker}
+
+
+@app.get("/api/market/{symbol}/flow", dependencies=[api])
+def market_flow(symbol: str, timeframe: str = "M15", bars: int = 1000):
+    """Real buy / sell (taker) volume per candle for crypto symbols, from Binance. Other symbols: source None,
+    and the chart estimates delta from tick volume instead."""
+    if timeframe not in TIMEFRAME_SECONDS:
+        raise HTTPException(400, f"Unknown timeframe {timeframe}")
+    pair = binance_pair(symbol)
+    if not pair:
+        return {"source": None}
+    try:
+        return binance.flow(pair, timeframe, max(50, min(int(bars), 5000)))
+    except Exception as e:
+        logging.getLogger("api").info("binance flow %s: %s", pair, e)
+        return {"source": None, "error": str(e)}
 
 
 @app.get("/api/market/{symbol}/strategy", dependencies=[api])

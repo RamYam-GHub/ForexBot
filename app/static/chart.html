@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chart · Forex Bot</title>
-<link rel="stylesheet" href="/static/theme.css?v=24">
+<link rel="stylesheet" href="/static/theme.css?v=25">
 <style>
   .mk-top { display:flex; flex-wrap:wrap; gap:14px 24px; align-items:flex-end; margin-bottom:12px; }
   .mk-sym { display:flex; gap:6px; align-items:flex-end; }
@@ -35,6 +35,11 @@
   .mk-range { display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; font-size:12px; color:var(--muted); margin-top:6px; }
   .mk-msg { position:absolute; inset:0; display:grid; place-items:center; background:rgba(255,255,255,.85); font-weight:600;
             color:var(--muted); text-align:center; padding:20px; }
+  /* full screen market chart */
+  #sec-chart:fullscreen { background:var(--card, #fff); overflow:auto; padding:12px 16px; margin:0; border-radius:0; }
+  #sec-chart:fullscreen > h2 { margin-top:-12px; }
+  #sec-chart.mk-max { position:fixed; inset:0; z-index:1000; margin:0; border-radius:0; overflow:auto; background:var(--card, #fff);
+                      padding:12px 16px; }
   /* indicator chips: VWAP and two EMAs with a period picker */
   #inds .chip select { padding:0 2px; height:20px; font-size:12px; border:0; background:transparent; font-weight:600; }
   #inds .chip i.dash { background:none !important; border-top:2px dashed; height:0; width:14px; }
@@ -71,7 +76,7 @@
   <h1><span class="logo">₣</span>Forex Bot <span class="crumb">/ Chart</span></h1>
   <span style="flex:1"></span>
 </header>
-<script src="/static/shell.js?v=25"></script>
+<script src="/static/shell.js?v=27"></script>
 <main>
   <section id="sec-chart">
     <h2>Market chart <span class="muted" id="mkTitle"></span></h2>
@@ -102,6 +107,7 @@
           <option value="">Off</option><option value="High">High impact</option><option value="Medium">High + medium</option>
           <option value="Low">All</option></select></label>
       <div class="chips" id="inds" aria-label="Indicators"></div>
+      <button type="button" id="fullscreen" title="Show the market chart on the whole screen (Esc to leave)">⛶ Full screen</button>
       <div class="chips" id="layers"></div>
     </div>
     <div class="mk-wrap">
@@ -171,6 +177,6 @@
 <script src="/static/common.js?v=18"></script>
 <script src="/static/datatable.js?v=16"></script>
 <script src="/static/symbols.js?v=14"></script>
-<script src="/static/chart.js?v=6"></script>
+<script src="/static/chart.js?v=8"></script>
 </body>
 </html>

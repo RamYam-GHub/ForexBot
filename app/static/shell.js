@@ -172,6 +172,41 @@
   header.append(tgBtn, resumeBtn, killBtn);
   tip(tgBtn, TIP.tgTest); tip(resumeBtn, TIP.resume); tip(killBtn, TIP.kill);
 
+  // text size for the whole site (A- / A+ next to the kill switch); remembered in this browser
+  const SCALES = [0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.4, 1.5];
+  let scale = SCALES.includes(+localStorage.getItem("uiScale")) ? +localStorage.getItem("uiScale") : 1;
+  const zoomBox = document.createElement("span");
+  zoomBox.className = "hdr-zoom";
+  const zBtn = (txt, d, label) => { const b = document.createElement("button"); b.type = "button"; b.textContent = txt;
+    b.className = "hdr-btn"; b.setAttribute("aria-label", label); b.dataset.tip = label;
+    b.onclick = () => setScale(d === 0 ? 1 : SCALES[Math.max(0, Math.min(SCALES.length - 1, SCALES.indexOf(scale) + d))]); return b; };
+  const minus = zBtn("A−", -1, "Smaller text"), pct = zBtn("100%", 0, "Reset text size to 100%"), plus = zBtn("A+", 1, "Larger text");
+  function setScale(v) {
+    scale = v; localStorage.setItem("uiScale", v);
+    document.documentElement.style.zoom = v === 1 ? "" : String(v);
+    pct.textContent = Math.round(v * 100) + "%";
+    minus.disabled = v === SCALES[0]; plus.disabled = v === SCALES[SCALES.length - 1];
+    window.dispatchEvent(new Event("resize"));               // charts re-measure themselves
+  }
+  // With page zoom the browser's offsetX / offsetY on canvases no longer match the canvas's own pixels:
+  // work them out from the pointer and the canvas's on-screen box so chart hover and drag stay under the mouse.
+  if (!MouseEvent.prototype.__fbZoomFix) {
+    const ox = Object.getOwnPropertyDescriptor(MouseEvent.prototype, "offsetX").get;
+    const oy = Object.getOwnPropertyDescriptor(MouseEvent.prototype, "offsetY").get;
+    const fixed = (ev, axis) => {
+      const t = ev.target;
+      if (scale === 1 || !(t instanceof HTMLCanvasElement)) return (axis === "x" ? ox : oy).call(ev);
+      const r = t.getBoundingClientRect();
+      return axis === "x" ? (ev.clientX - r.left) * t.clientWidth / (r.width || 1) : (ev.clientY - r.top) * t.clientHeight / (r.height || 1);
+    };
+    Object.defineProperty(MouseEvent.prototype, "offsetX", { configurable: true, get() { return fixed(this, "x"); } });
+    Object.defineProperty(MouseEvent.prototype, "offsetY", { configurable: true, get() { return fixed(this, "y"); } });
+    MouseEvent.prototype.__fbZoomFix = true;
+  }
+  zoomBox.append(minus, pct, plus);
+  killBtn.after(zoomBox);
+  setScale(scale);
+
   // user menu: photo / initials, name, Profile, Accounts, Admin, Log out
   const um = document.createElement("div");
   um.className = "user-menu";

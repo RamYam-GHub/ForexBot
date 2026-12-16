@@ -10,7 +10,8 @@
   const Z = { sup: "#1a7f37", res: "#cf222e", dem: "#0a7f8c", sply: "#bc4c00" };
   const LAYERS = [["liq", "Liquidity zones", C.liq], ["sr", "Support / resistance", Z.sup], ["sd", "Demand / supply", Z.dem],
                   ["abs", "Absorption", C.abs], ["exh", "Exhaustion", C.exh],
-                  ["walls", "Liquidity walls", C.ask], ["prof", "Volume profile", "#6e7781"], ["book", "Order book", C.bid]];
+                  ["walls", "Liquidity walls", C.ask], ["prof", "Volume profile", "#6e7781"], ["book", "Order book", C.bid],
+                  ["delta", "Delta (buy / sell)", "#8250df"]];
   const AX = 74, TOP = 22, VOL_H = 78, TIME_H = 22, GAP = 6, MIN_N = 20, POLL_MS = 2000, IND_H = 64;
   const NEWS_COL = { High: "#cf222e", Medium: "#bf8700", Low: "#0969da", Holiday: "#8c959f" };
   const NEWS_RANK = { High: 3, Medium: 2, Low: 1, Holiday: 0 };
@@ -44,7 +45,7 @@
   const markTf = () => document.querySelectorAll("#tfs button").forEach(b => b.classList.toggle("on", b.dataset.tf === tf));
   $("#layers").replaceChildren(...LAYERS.map(([k, label, col]) => {
     const box = el("input", { type: "checkbox", onchange: e => { on[k] = e.target.checked; put("layer." + k, on[k] ? "1" : "0");
-      lastEvSig = ""; draw(); renderEvents(); } });
+      lastEvSig = ""; if (k === "delta" && on.delta) loadFlow(); draw(); renderEvents(); } });
     box.checked = on[k];
     return el("label", { class: "chip", title: "Show / hide " + label.toLowerCase() }, box, el("i", { style: "background:" + col }), label);
   }));
@@ -108,6 +109,66 @@
     if (!/^[A-Za-z0-9._#+\-]{1,32}$/.test(v)) { msg("Enter a valid symbol, e.g. EURUSD", true); return; }
     sym = v; put("symbol", sym); load(true);
   };
+
+  // ------------------------------------------------------------------ order flow: buy / sell volume per candle
+  // Crypto: real taker buy / sell volume from Binance. Others: estimated from tick volume by where the candle
+  // closed in its range (close at the high = all buying, at the low = all selling).
+  let FLOW = null, flowKey = "", flowT = 0, flowSeq = 0;
+  async function loadFlow() {
+    if (!B || !len()) return;
+    const key = `${sym}|${tf}|${nbars}`;
+    if (key === flowKey && Date.now() - flowT < 15000) return;
+    flowKey = key; flowT = Date.now();
+    const my = ++flowSeq;
+    let d = null;
+    try { d = await api(`/api/market/${encodeURIComponent(sym)}/flow?timeframe=${tf}&bars=${nbars}`); } catch { d = null; }
+    if (my !== flowSeq) return;
+    FLOW = d && d.source ? { real: true, source: d.source, t: d.t, buy: d.buy, sell: d.sell } : { real: false };
+    flowCache = { key: "" };
+    draw();
+  }
+  let flowCache = { key: "" };
+  function flowAt(i) {
+    if (!B || i == null || i < 0 || i >= len()) return null;
+    if (!FLOW?.real) {
+      const v = B.v[i], r = B.h[i] - B.l[i], f = r > 0 ? (B.c[i] - B.l[i]) / r : .5;
+      return { buy: v * f, sell: v * (1 - f), real: false };
+    }
+    const k = `${len()}|${B.t[0]}|${B.t[len() - 1]}|${FLOW.t.length}|${FLOW.t[FLOW.t.length - 1]}|${FLOW.buy[FLOW.buy.length - 1]}`;
+    if (flowCache.key !== k) {                                // sum Binance klines into the chart's candles
+      const n = len(), buy = new Array(n).fill(null), sell = new Array(n).fill(null), step = TF_SEC[tf];
+      let i0 = 0;
+      FLOW.t.forEach((t, j) => {
+        while (i0 + 1 < n && B.t[i0 + 1] <= t) i0++;
+        if (t < B.t[i0] || t >= B.t[i0] + step) return;
+        buy[i0] = (buy[i0] || 0) + FLOW.buy[j]; sell[i0] = (sell[i0] || 0) + FLOW.sell[j];
+      });
+      flowCache = { key: k, buy, sell };
+    }
+    return flowCache.buy[i] == null ? null : { buy: flowCache.buy[i], sell: flowCache.sell[i], real: true };
+  }
+  // buy and sell volume per price row over candles s..e, each candle's volume spread over its high-low range
+  function deltaProfile(s, e, rows) {
+    let lo = Infinity, hi = -Infinity;
+    for (let i = s; i < e; i++) { if (B.l[i] < lo) lo = B.l[i]; if (B.h[i] > hi) hi = B.h[i]; }
+    if (!(hi > lo)) return null;
+    const step = (hi - lo) / rows, buy = new Array(rows).fill(0), sell = new Array(rows).fill(0);
+    let totBuy = 0, totSell = 0;
+    for (let i = s; i < e; i++) {
+      const f = flowAt(i);
+      if (!f) continue;
+      totBuy += f.buy; totSell += f.sell;
+      const L = B.l[i], H = B.h[i];
+      if (H <= L) { const k = Math.min(rows - 1, Math.floor((B.c[i] - lo) / step)); buy[k] += f.buy; sell[k] += f.sell; continue; }
+      const b0 = Math.max(0, Math.floor((L - lo) / step)), b1 = Math.min(rows - 1, Math.floor((H - lo) / step));
+      for (let k = b0; k <= b1; k++) {
+        const ov = Math.min(H, lo + (k + 1) * step) - Math.max(L, lo + k * step);
+        if (ov > 0) { buy[k] += f.buy * ov / (H - L); sell[k] += f.sell * ov / (H - L); }
+      }
+    }
+    const maxAbs = Math.max(1e-9, ...buy.map((b, k) => Math.abs(b - sell[k])));
+    return { lo, hi, step, rows, buy, sell, maxAbs, totBuy, totSell };
+  }
 
   // ------------------------------------------------------------------ indicators: VWAP + two EMAs
   const EMA_LENS = [5, 8, 9, 10, 12, 13, 20, 21, 26, 34, 50, 55, 89, 100, 144, 200];
@@ -266,6 +327,7 @@
       renderTop(); draw(); renderEvents(); renderBook();
       if (strat) loadStrategy();
       loadNews();
+      if (on.delta) loadFlow();
     } catch (e) {
       if (my !== seq) return;
       if (reset || !D) { D = B = A = null; msg(e.message, true); renderTop(); renderBook(); draw(); }
@@ -359,7 +421,13 @@
     if (book && book.length >= 4) {
       const sizes = book.map(x => x.volume).sort((a, b) => a - b);
       const med = sizes[Math.floor(sizes.length / 2)] || 0;
-      walls = book.filter(x => med > 0 && x.volume >= 3 * med).sort((a, b) => b.volume - a.volume).slice(0, 6);
+      // biggest first; skip a level right next to a bigger wall (grouped books put walls side by side)
+      const ps = [...new Set(book.map(x => x.price))].sort((a, b) => a - b);
+      let gap = Infinity; for (let k = 1; k < ps.length; k++) gap = Math.min(gap, ps[k] - ps[k - 1]);
+      const near = isFinite(gap) ? gap * 2.5 : 0;
+      book.filter(x => med > 0 && x.volume >= 3 * med).sort((a, b) => b.volume - a.volume).forEach(x => {
+        if (walls.length < 6 && !walls.some(w => Math.abs(w.price - x.price) <= near)) walls.push(x);
+      });
     }
     const srZ = srZones(b, ranges, d), sdZ = sdZones(b, avgR, events);
     events.sort((a, b) => a.i - b.i);
@@ -502,12 +570,13 @@
     const W = cv.clientWidth, H = cv.clientHeight;
     const PW = on.prof ? Math.round(Math.min(150, Math.max(90, W * 0.12))) : 0;
     const BW = on.book ? Math.round(Math.min(140, Math.max(90, W * 0.11))) : 0;
-    const x1 = Math.max(100, W - AX - PW - BW);
+    const DW = on.delta ? Math.round(Math.min(140, Math.max(90, W * 0.11))) : 0;
+    const x1 = Math.max(100, W - AX - PW - BW - DW);
     const ind = indPanels(), k = ind.length;                 // strategy indicator panels (score, ADX, RSI ...)
     const mainB = H - TIME_H - VOL_H - GAP - k * (IND_H + GAP);
     const panels = ind.map((name, j) => ({ name, top: mainB + GAP + j * (IND_H + GAP), bot: mainB + GAP + j * (IND_H + GAP) + IND_H }));
     const volT = mainB + GAP + k * (IND_H + GAP);
-    return { W, H, PW, BW, x1, axX: x1, profX: x1 + AX, bookX: x1 + AX + PW, mainT: TOP, mainB, panels, volT, volB: volT + VOL_H };
+    return { W, H, PW, BW, DW, x1, axX: x1, profX: x1 + AX, bookX: x1 + AX + PW, deltaX: x1 + AX + PW + BW, mainT: TOP, mainB, panels, volT, volB: volT + VOL_H };
   }
   function clampView() {
     const n = len();
@@ -517,7 +586,14 @@
   const setPinned = () => { pinned = view.s + view.n >= len(); };
   const indPanels = () => Object.keys(SD?.panels || {});
   function sizeCanvas() {                                     // taller chart when the strategy has indicator panels
-    const h = 560 + indPanels().length * (IND_H + GAP) + "px";
+    let base = 560;
+    const fsEl = document.fullscreenElement || document.querySelector("#sec-chart.mk-max");
+    if (fsEl) {                                                // full screen: fill the screen below the toolbar
+      const z = parseFloat(document.documentElement.style.zoom) || 1;
+      const top = (cv.getBoundingClientRect().top - fsEl.getBoundingClientRect().top) / (z === 1 ? 1 : z) + fsEl.scrollTop;
+      base = Math.max(420, window.innerHeight / z - top - nav.clientHeight - 40 - indPanels().length * (IND_H + GAP));
+    }
+    const h = base + indPanels().length * (IND_H + GAP) + "px";
     if (cv.style.height !== h) cv.style.height = h;
   }
   function scaleY(g) {
@@ -856,7 +932,7 @@
     if (on.book) {
       const x0 = g.bookX, w = g.BW;
       ctx.fillStyle = "#fbfcfd"; ctx.fillRect(x0, 0, w, g.H);
-      caption(ctx, x0 + w / 2, "Order book");
+      caption(ctx, x0 + w / 2, D?.book_src?.source?.startsWith("Binance") ? "Order book · Binance" : "Order book");
       const book = D?.book;
       if (!Array.isArray(book) || !book.length) {
         ctx.fillStyle = C.axis; ctx.textAlign = "center"; ctx.textBaseline = "middle";
@@ -887,6 +963,35 @@
       }
     }
 
+    // right side: delta = buy volume - sell volume per price row over the visible range
+    if (on.delta) {
+      const x0 = g.deltaX, w = g.DW;
+      ctx.fillStyle = C.colBg; ctx.fillRect(x0, 0, w, g.H);
+      ctx.strokeStyle = C.line; line(ctx, x0 + .5, 0, x0 + .5, g.H);
+      caption(ctx, x0 + w / 2, "Delta (buy − sell)");
+      const dp = deltaProfile(view.s, e, Math.max(24, Math.min(64, Math.floor((g.mainB - g.mainT) / 8))));
+      if (dp) {
+        const cx = x0 + w / 2, half = w / 2 - 6;
+        ctx.strokeStyle = C.line; line(ctx, cx + .5, g.mainT, cx + .5, g.mainB);
+        for (let k = 0; k < dp.rows; k++) {
+          const yTop = S.y(dp.lo + (k + 1) * dp.step), yBot = S.y(dp.lo + k * dp.step);
+          if (yBot < g.mainT || yTop > g.mainB) continue;
+          const net = dp.buy[k] - dp.sell[k], wd = Math.abs(net) / dp.maxAbs * half, hgt = Math.max(1, yBot - yTop - 1);
+          ctx.fillStyle = net >= 0 ? C.up : C.down; ctx.globalAlpha = .75;
+          ctx.fillRect(net >= 0 ? cx : cx - wd, yTop, wd, hgt);
+        }
+        ctx.globalAlpha = 1;
+        const tb = dp.totBuy, ts = dp.totSell, nd = tb - ts;
+        ctx.textAlign = "center"; ctx.textBaseline = "top"; ctx.fillStyle = C.axis;
+        ctx.fillText(`Buy ${fmtVol(tb)} · Sell ${fmtVol(ts)}`, x0 + w / 2, g.volT + 4);
+        ctx.font = "600 12px " + getComputedStyle(document.body).fontFamily;
+        ctx.fillStyle = nd >= 0 ? C.up : C.down;
+        ctx.fillText(`Δ ${nd >= 0 ? "+" : "−"}${fmtVol(Math.abs(nd))} (${tb + ts ? (nd / (tb + ts) * 100).toFixed(0) : 0}%)`, x0 + w / 2, g.volT + 20);
+        ctx.font = "11px " + getComputedStyle(document.body).fontFamily; ctx.fillStyle = C.axis;
+        ctx.fillText(FLOW?.real ? "Binance taker volume" : "estimated from tick vol.", x0 + w / 2, g.volT + 38);
+      }
+    }
+
     // news popup: over a flag, or right on a news line
     const nh = mouse && !drag ? (newsHitAt(mouse.x, mouse.y) ||
       (mouse.y > g.mainT && mouse.y < g.volB ? newsHits.find(h => Math.abs(mouse.x - h.line) <= 3) : null)) : null;
@@ -903,6 +1008,9 @@
       const lines = [fmtTime(B.t[i], true) + (i === len() - 1 ? "  (forming)" : ""),
         `O ${fmt(B.o[i])}   H ${fmt(B.h[i])}`, `L ${fmt(B.l[i])}   C ${fmt(B.c[i])}`,
         `Volume ${fmtVol(B.v[i])}` + (A.avgV[i] ? ` (${(B.v[i] / A.avgV[i]).toFixed(1)}× avg)` : "")];
+      const fl = flowAt(i);
+      if (fl) lines.push(`Delta ${fl.buy - fl.sell >= 0 ? "+" : "−"}${fmtVol(Math.abs(fl.buy - fl.sell))}  (buy ${fmtVol(fl.buy)} / sell ${fmtVol(fl.sell)})` +
+                         (fl.real ? "" : " est."));
       if (indOn().length) { const iv = indVals();
         lines.push(["vwap", "ema1", "ema2"].filter(k => ind[k] && iv[k][i] != null).map(k => `${indName(k)} ${fmt(iv[k][i])}`).join("   ")); }
       A.events.filter(ev => ev.i === i && shown(ev)).forEach(ev => lines.push("• " + label(ev)));
@@ -1039,8 +1147,13 @@
     const asks = book.filter(b => b.side === "sell").sort((a, b) => a.price - b.price);
     const bv = bids.reduce((s, b) => s + b.volume, 0), av = asks.reduce((s, b) => s + b.volume, 0);
     const imb = bv + av ? (bv - av) / (bv + av) * 100 : 0;
-    note.textContent = `${book.length} price levels from the broker's market depth, refreshed every ${POLL_MS / 1000} s. ` +
-      "Walls are levels with at least 3× the typical size.";
+    const src = D.book_src;
+    note.textContent = src?.source?.startsWith("Binance")
+      ? `Your broker has no market depth for ${D.symbol}, so this is ${src.source}'s free public order book (1,000 levels each side, ` +
+        `refreshed every few seconds), grouped into ${src.step} steps and moved by ${src.shift >= 0 ? "+" : ""}${src.shift} so it lines up ` +
+        "with your broker's price. Volumes are in coins. Walls are levels with at least 3× the typical size."
+      : `${book.length} price levels from the broker's market depth, refreshed every ${POLL_MS / 1000} s. ` +
+        "Walls are levels with at least 3× the typical size.";
     const card = (t, v, cls = "") => el("div", {}, t, el("b", { class: cls }, v));
     sum.replaceChildren(
       card("Best bid", bids[0] ? `${fmt(bids[0].price)} · ${fmtVol(bids[0].volume)}` : "–", "ev-buy"),
@@ -1112,6 +1225,20 @@
   const endNav = () => { navDrag = null; };
   nav.addEventListener("pointerup", endNav);
   nav.addEventListener("pointercancel", endNav);
+
+  // full screen: the whole Market chart section
+  // Real full screen when the browser allows it; otherwise the section fills the browser window (Esc leaves).
+  const sec = $("#sec-chart"), fsBtn = $("#fullscreen");
+  const isMax = () => document.fullscreenElement === sec || sec.classList.contains("mk-max");
+  const fsLabel = () => { fsBtn.textContent = isMax() ? "⤡ Exit full screen" : "⛶ Full screen"; draw(); };
+  const setMax = v => { sec.classList.toggle("mk-max", v); document.body.style.overflow = v ? "hidden" : ""; fsLabel(); };
+  fsBtn.onclick = () => {
+    if (document.fullscreenElement) { document.exitFullscreen(); return; }
+    if (sec.classList.contains("mk-max")) { setMax(false); return; }
+    if (sec.requestFullscreen) sec.requestFullscreen().catch(() => setMax(true)); else setMax(true);
+  };
+  document.addEventListener("fullscreenchange", fsLabel);
+  document.addEventListener("keydown", ev => { if (ev.key === "Escape" && sec.classList.contains("mk-max")) setMax(false); });
 
   new ResizeObserver(draw).observe(cv);
   window.addEventListener("resize", draw);
