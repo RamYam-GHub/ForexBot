@@ -35,6 +35,9 @@
   .mk-range { display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; font-size:12px; color:var(--muted); margin-top:6px; }
   .mk-msg { position:absolute; inset:0; display:grid; place-items:center; background:rgba(255,255,255,.85); font-weight:600;
             color:var(--muted); text-align:center; padding:20px; }
+  /* indicator chips: VWAP and two EMAs with a period picker */
+  #inds .chip select { padding:0 2px; height:20px; font-size:12px; border:0; background:transparent; font-weight:600; }
+  #inds .chip i.dash { background:none !important; border-top:2px dashed; height:0; width:14px; }
   /* news flags: hover popup */
   .news-tip { position:absolute; z-index:5; width:330px; max-height:70%; overflow:auto; background:#fff; border:1px solid var(--line);
               border-radius:8px; box-shadow:0 8px 24px rgba(31,35,40,.16); padding:8px 10px; font-size:12px; pointer-events:none; }
@@ -98,6 +101,7 @@
         <select id="newsLvl" title="Mark economic news releases on the chart; hover a flag for details, click it for the full history">
           <option value="">Off</option><option value="High">High impact</option><option value="Medium">High + medium</option>
           <option value="Low">All</option></select></label>
+      <div class="chips" id="inds" aria-label="Indicators"></div>
       <div class="chips" id="layers"></div>
     </div>
     <div class="mk-wrap">
@@ -167,6 +171,6 @@
 <script src="/static/common.js?v=18"></script>
 <script src="/static/datatable.js?v=16"></script>
 <script src="/static/symbols.js?v=14"></script>
-<script src="/static/chart.js?v=5"></script>
+<script src="/static/chart.js?v=6"></script>
 </body>
 </html>

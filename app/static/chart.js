@@ -109,6 +109,59 @@
     sym = v; put("symbol", sym); load(true);
   };
 
+  // ------------------------------------------------------------------ indicators: VWAP + two EMAs
+  const EMA_LENS = [5, 8, 9, 10, 12, 13, 20, 21, 26, 34, 50, 55, 89, 100, 144, 200];
+  const IND_COL = { vwap: "#bf3989", ema1: "#e07000", ema2: "#6639ba" };
+  const ind = { vwap: get("ind.vwap") !== "0", ema1: get("ind.ema1") !== "0", ema2: get("ind.ema2") !== "0",
+                len1: EMA_LENS.includes(+get("ind.len1")) ? +get("ind.len1") : 9,
+                len2: EMA_LENS.includes(+get("ind.len2")) ? +get("ind.len2") : 21 };
+  let IV = null, ivKey = "";
+  function indChips() {
+    const box = (k, title) => { const b = el("input", { type: "checkbox", title,
+      onchange: e => { ind[k] = e.target.checked; put("ind." + k, ind[k] ? "1" : "0"); draw(); } }); b.checked = ind[k]; return b; };
+    const pick = (k) => { const sel = el("select", { title: "EMA period (candles)", "aria-label": "EMA period",
+      onchange: e => { ind[k] = +e.target.value; put("ind." + k, ind[k]); draw(); } },
+      ...EMA_LENS.map(n => el("option", { value: n }, n))); sel.value = String(ind[k]); return sel; };
+    $("#inds").replaceChildren(
+      el("label", { class: "chip", title: "Volume-weighted average price, restarting each day at 00:00 UTC (each month on D1)" },
+        box("vwap", "Show / hide VWAP"), el("i", { class: "dash", style: "border-color:" + IND_COL.vwap }), "VWAP"),
+      el("label", { class: "chip", title: "Exponential moving average of the close" },
+        box("ema1", "Show / hide the first EMA"), el("i", { style: "background:" + IND_COL.ema1 }), "EMA", pick("len1")),
+      el("label", { class: "chip", title: "Exponential moving average of the close" },
+        box("ema2", "Show / hide the second EMA"), el("i", { style: "background:" + IND_COL.ema2 }), "EMA", pick("len2")));
+  }
+  indChips();
+  function ema(c, n) {
+    const out = new Array(c.length).fill(null), k = 2 / (n + 1);
+    if (c.length < n) return out;
+    let v = 0; for (let i = 0; i < n; i++) v += c[i];
+    v /= n; out[n - 1] = v;                                  // seeded with the simple average of the first n closes
+    for (let i = n; i < c.length; i++) { v = c[i] * k + v * (1 - k); out[i] = v; }
+    return out;
+  }
+  // VWAP session: the UTC day (the month on D1 charts)
+  const sessKey = i => { const d = new Date(B.t[i] * 1000); return tf === "D1" ? d.getUTCFullYear() * 12 + d.getUTCMonth() : Math.floor(B.t[i] / 86400); };
+  const sessionStart = i => i > 0 && sessKey(i) !== sessKey(i - 1);
+  function vwap() {
+    const n = len(), out = new Array(n).fill(null);
+    let pv = 0, vv = 0, cur = null;
+    for (let i = 0; i < n; i++) {
+      const key = sessKey(i);
+      if (key !== cur) { cur = key; pv = 0; vv = 0; }
+      const v = B.v[i] || 1, tp = (B.h[i] + B.l[i] + B.c[i]) / 3;
+      pv += tp * v; vv += v; out[i] = pv / vv;
+    }
+    return out;
+  }
+  function indVals() {                                        // recomputed only when the candles or periods change
+    const n = len();
+    const k = `${n}|${B.t[0]}|${B.t[n - 1]}|${B.c[n - 1]}|${B.v[n - 1]}|${ind.len1}|${ind.len2}|${tf}`;
+    if (k !== ivKey) { ivKey = k; IV = { vwap: vwap(), ema1: ema(B.c, ind.len1), ema2: ema(B.c, ind.len2) }; }
+    return IV;
+  }
+  const indName = k => k === "vwap" ? "VWAP" : `EMA ${k === "ema1" ? ind.len1 : ind.len2}`;
+  const indOn = () => ["ema2", "ema1", "vwap"].filter(k => ind[k]);
+
   // ------------------------------------------------------------------ economic news markers
   let newsLvl = get("news") ?? "Medium", NEWS = [], newsKey = "", newsT = 0, newsSeq = 0, newsHits = [], newsTimer = null;
   $("#newsLvl").value = newsLvl;
@@ -611,6 +664,35 @@
       ctx.globalAlpha = 1;
     }
 
+    // indicators: VWAP (dashed) and the two EMAs, each labelled at the right edge
+    if (len() && indOn().length) {
+      const iv = indVals(), labels = [];
+      ctx.save(); ctx.beginPath(); ctx.rect(0, g.mainT - 4, g.x1, g.mainB - g.mainT + 8); ctx.clip();
+      indOn().forEach(k => {
+        const vals = iv[k];
+        ctx.strokeStyle = IND_COL[k]; ctx.lineWidth = k === "vwap" ? 1.6 : 1.8; ctx.setLineDash(k === "vwap" ? [6, 4] : []);
+        ctx.beginPath();
+        let pen = false, last = null;
+        for (let i = Math.max(0, view.s - 1); i < Math.min(len(), e + 1); i++) {
+          const v = vals[i];
+          if (v == null) { pen = false; continue; }
+          // VWAP restarts each session: don't join the old session's line to the new one
+          if (k === "vwap" && pen && sessionStart(i)) pen = false;
+          pen ? ctx.lineTo(X(i), S.y(v)) : ctx.moveTo(X(i), S.y(v));
+          pen = true; if (i < e) last = v;
+        }
+        ctx.stroke(); ctx.setLineDash([]);
+        if (last != null) labels.push([k, last]);
+      });
+      ctx.restore(); ctx.lineWidth = 1;
+      labels.sort((a, b) => S.y(a[1]) - S.y(b[1]));
+      let prevY = -Infinity;
+      labels.forEach(([k, v]) => {
+        const y = Math.max(S.y(v), prevY + 14); prevY = y;
+        if (y > g.mainT && y < g.mainB) tag(ctx, g.x1 - 4, y, `${indName(k)} ${fmt(v)}`, IND_COL[k], "right", "middle", true);
+      });
+    }
+
     // strategy lines + signals
     if (SD) {
       ctx.save();
@@ -821,6 +903,8 @@
       const lines = [fmtTime(B.t[i], true) + (i === len() - 1 ? "  (forming)" : ""),
         `O ${fmt(B.o[i])}   H ${fmt(B.h[i])}`, `L ${fmt(B.l[i])}   C ${fmt(B.c[i])}`,
         `Volume ${fmtVol(B.v[i])}` + (A.avgV[i] ? ` (${(B.v[i] / A.avgV[i]).toFixed(1)}× avg)` : "")];
+      if (indOn().length) { const iv = indVals();
+        lines.push(["vwap", "ema1", "ema2"].filter(k => ind[k] && iv[k][i] != null).map(k => `${indName(k)} ${fmt(iv[k][i])}`).join("   ")); }
       A.events.filter(ev => ev.i === i && shown(ev)).forEach(ev => lines.push("• " + label(ev)));
       sigs().filter(s => s.i === i).forEach(s => lines.push(`• ${SD.strategy}: ${s.side.toUpperCase()} signal` +
         (s.sl != null ? ` · SL ${fmt(s.sl)}` : "") + (s.tp != null ? ` · TP ${fmt(s.tp)}` : "")));
