@@ -8,10 +8,14 @@
               bid: "#1a7f37", ask: "#cf222e", poc: "#0969da", va: "rgba(9,105,218,.07)", colBg: "#f6f8fa" };
   const TFS = ["M1", "M5", "M15", "M30", "H1", "H4", "D1"];
   const Z = { sup: "#1a7f37", res: "#cf222e", dem: "#0a7f8c", sply: "#bc4c00" };
-  const LAYERS = [["liq", "Liquidity zones", C.liq], ["sr", "Support / resistance", Z.sup], ["sd", "Demand / supply", Z.dem],
+  const LAYERS = [["liq", "Buyside / sellside liquidity", C.liq], ["sr", "Support / resistance", Z.sup], ["sd", "Demand / supply", Z.dem],
                   ["abs", "Absorption", C.abs], ["exh", "Exhaustion", C.exh],
                   ["walls", "Liquidity walls", C.ask], ["prof", "Volume profile", "#6e7781"], ["book", "Order book", C.bid],
-                  ["delta", "Delta (buy / sell)", "#8250df"], ["foot", "Footprint (zoom in)", "#0a7f8c"]];
+                  ["delta", "Delta (buy / sell)", "#8250df"], ["foot", "Footprint (zoom in)", "#0a7f8c"],
+                  ["lpool", "Liquidity pools", "#0550ae"], ["lswing", "Liquidity swings", "#9a6700"], ["lvoid", "Liquidity voids", "#6e7781"],
+                  ["ldp", "Liquidity delta profile", "#1b7c83"], ["lsweep", "Liquidity sweeps", C.down]];
+  const OFF_BY_DEFAULT = new Set(["lpool", "lswing", "lvoid", "ldp", "lsweep"]);
+  const SWEEP_MODES = { both: "wicks + retests", wick: "wicks only", retest: "breakout + retest only" };
   const AX = 74, TOP = 22, VOL_H = 78, TIME_H = 22, GAP = 6, MIN_N = 4, FP_MIN_BW = 54, CVD_H = 130, POLL_MS = 2000, IND_H = 64;
   const NEWS_COL = { High: "#cf222e", Medium: "#bf8700", Low: "#0969da", Holiday: "#8c959f" };
   const NEWS_RANK = { High: 3, Medium: 2, Low: 1, Holiday: 0 };
@@ -25,7 +29,8 @@
   let tf = qs.get("tf") || get("tf") || "M15";
   if (!TFS.includes(tf)) tf = "M15";
   let nbars = [300, 1000, 2000, 5000].includes(+get("nbars")) ? +get("nbars") : 1000;
-  const on = Object.fromEntries(LAYERS.map(([k]) => [k, get("layer." + k) !== "0"]));
+  const on = Object.fromEntries(LAYERS.map(([k]) => [k, OFF_BY_DEFAULT.has(k) ? get("layer." + k) === "1" : get("layer." + k) !== "0"]));
+  let sweepMode = SWEEP_MODES[get("sweepMode")] ? get("sweepMode") : "both";
 
   // strategy applied to the chart: its lines (EMA, SMA, levels, ...) and BUY / SELL signals with SL / TP
   const OV_COLS = ["#1f4fd8", "#d4a017", "#8250df", "#0a7f8c", "#bf3989", "#57606a", "#fb8500"];
@@ -45,10 +50,13 @@
   const markTf = () => document.querySelectorAll("#tfs button").forEach(b => b.classList.toggle("on", b.dataset.tf === tf));
   $("#layers").replaceChildren(...LAYERS.map(([k, label, col]) => {
     const box = el("input", { type: "checkbox", onchange: e => { on[k] = e.target.checked; put("layer." + k, on[k] ? "1" : "0");
-      lastEvSig = ""; if (k === "delta" && on.delta) loadFlow(); if (k === "foot") FP.key = ""; draw(); renderEvents(); } });
+      lastEvSig = ""; if ((k === "delta" || k === "ldp") && needFlow()) loadFlow(); if (k === "foot") FP.key = ""; draw(); renderEvents(); } });
     box.checked = on[k];
     return el("label", { class: "chip", title: "Show / hide " + label.toLowerCase() }, box, el("i", { style: "background:" + col }), label);
-  }));
+  }), (() => { const sel = el("select", { title: "Which liquidity sweeps to mark", "aria-label": "Liquidity sweep type",
+      onchange: e => { sweepMode = e.target.value; put("sweepMode", sweepMode); lastEvSig = ""; draw(); renderEvents(); } },
+      ...Object.entries(SWEEP_MODES).map(([k, t]) => el("option", { value: k }, "Sweeps: " + t)));
+    sel.value = sweepMode; return el("label", { class: "chip" }, sel); })());
   $("#nbars").onchange = e => { nbars = +e.target.value; put("nbars", nbars); load(true); };
   $("#strat").onchange = e => { strat = e.target.value; put("strategy", strat); SD = null; sKey = ""; sErr = "";
     history.replaceState(null, "", url()); loadStrategy(); };
@@ -187,8 +195,9 @@
     }
     return rows;
   }
+  const fx = x => x >= 1000 ? Math.round(x).toLocaleString("en-US") : x >= 10 ? x.toFixed(1) : x >= 1 ? x.toFixed(2) : x > 0 ? x.toPrecision(3) : "0";
   const fq = x => x >= 1e4 ? fmtVol(x) : x >= 100 ? String(Math.round(x)) : x >= 10 ? x.toFixed(1).replace(/\.0$/, "") : x >= 1 ? x.toFixed(1).replace(/\.0$/, "") : x >= .01 ? x.toFixed(2) : x > 0 ? "<0.01" : "0";
-  let fpHits = [];
+  let fpHits = [], lsHits = [];
 
   // buy and sell volume per price row over candles s..e, each candle's volume spread over its high-low range
   function deltaProfile(s, e, rows) {
@@ -211,6 +220,170 @@
     }
     const maxAbs = Math.max(1e-9, ...buy.map((b, k) => Math.abs(b - sell[k])));
     return { lo, hi, step, rows, buy, sell, maxAbs, totBuy, totSell };
+  }
+
+  // ------------------------------------------------------------------ liquidity suite (LuxAlgo-style tools, written from their public descriptions)
+  // Liquidity pools: wick areas price keeps coming back to. Liquidity swings: swing areas with visit count + volume.
+  // Liquidity voids: price jumps left by runs of strong one-way candles. Liquidity delta profile: buy-side / sell-side
+  // zones at swings, split into 4 slices coloured by delta, with a health % and ABS / EXH / REJ signals.
+  // Liquidity sweeps: a single swing taken out by a wick (closed back) or broken then retested.
+  const LIQ_NEW = ["lpool", "lswing", "lvoid", "ldp", "lsweep"];
+  let LS = null, lsKey = "";
+  function pivots(K) {
+    const n = len(), { h, l } = B, hi = [], lo = [];
+    for (let i = K; i + K < n - 1; i++) {                    // the forming candle never confirms a swing
+      let isH = true, isL = true;
+      for (let k = 1; k <= K && (isH || isL); k++) {
+        if (!(h[i] > h[i - k] && h[i] >= h[i + k])) isH = false;
+        if (!(l[i] < l[i - k] && l[i] <= l[i + k])) isL = false;
+      }
+      if (isH) hi.push(i); if (isL) lo.push(i);
+    }
+    return { hi, lo };
+  }
+  function liqSuite() {
+    const n = len();
+    if (!n || !A || !LIQ_NEW.some(k => on[k])) return null;
+    const fk = FLOW?.real ? `${FLOW.t.length}|${FLOW.t[FLOW.t.length - 1]}|${FLOW.buy[FLOW.buy.length - 1]}` : "est";
+    const key = `${sym}|${tf}|${n}|${B.t[0]}|${B.t[n - 1]}|${B.h[n - 1]}|${B.l[n - 1]}|${B.c[n - 1]}|${B.v[n - 1]}|${fk}|${sweepMode}`;
+    if (key === lsKey) return LS;
+    const { o, h, l, c, v } = B, avgR = A.avgR, avgV = A.avgV;
+    const R = i => avgR[i] || (h[i] - l[i]) || D?.pip || 1, V = i => avgV[i] || v[i] || 1;
+    const top = i => Math.max(o[i], c[i]), bot = i => Math.min(o[i], c[i]);
+    const events = [];
+
+    // pools: wick area of a 3-candle swing; a contact = a later wick back into it that doesn't close beyond (3+ candles apart)
+    const pools = [], p3 = pivots(3);
+    for (const [side, list] of [["high", p3.hi], ["low", p3.lo]]) for (const i of list) {
+      const hiS = side === "high";
+      let zt = hiS ? h[i] : bot(i), zb = hiS ? top(i) : l[i];
+      const minH = R(i) * 0.15;
+      if (zt - zb < minH) { if (hiS) zb = zt - minH; else zt = zb + minH; }
+      if (pools.some(p => p.side === side && (p.end == null || p.end > i) && p.start < i && zb <= p.top && zt >= p.bot)) continue;
+      const p = { side, top: zt, bot: zb, start: i, end: null, contacts: [i], vol: v[i] };
+      let last = i;
+      for (let j = i + 1; j < n; j++) {
+        if (hiS ? c[j] > zt : c[j] < zb) { p.end = j; break; }
+        if ((hiS ? h[j] >= zb : l[j] <= zt) && j - last >= 3) { p.contacts.push(j); p.vol += v[j]; last = j; }
+      }
+      if (p.contacts.length >= 2) pools.push(p);
+    }
+
+    // swings: 14-candle swing, area = the wick (high to body top / body bottom to low); visits + volume until a close beyond
+    const swings = [], p14 = pivots(14);
+    for (const [side, list] of [["high", p14.hi], ["low", p14.lo]]) for (const i of list) {
+      const hiS = side === "high", zt = hiS ? h[i] : bot(i), zb = hiS ? top(i) : l[i];
+      const s = { side, top: zt, bot: zb, level: hiS ? h[i] : l[i], start: i, end: null, count: 0, vol: 0 };
+      for (let j = i + 1; j < n; j++) {
+        if (l[j] <= zt && h[j] >= zb) { s.count++; s.vol += v[j]; }
+        if (hiS ? c[j] > zt : c[j] < zb) { s.end = j; break; }
+      }
+      swings.push(s);
+    }
+
+    // voids: a run of strong one-way candles (body >= 60% of a range >= 1.2x average) leaving a gap between the candle
+    // before the run and the candle after it. Filled as price trades back into it.
+    const voids = [];
+    for (let a = W_AVG; a < n - 2; a++) {
+      const strong = (i, up) => (up ? c[i] > o[i] : c[i] < o[i]) && Math.abs(c[i] - o[i]) >= 0.6 * (h[i] - l[i]) && h[i] - l[i] >= 1.2 * R(i);
+      for (const up of [true, false]) {
+        if (!strong(a, up) || strong(a - 1, up)) continue;
+        let b = a; while (b + 1 < n - 1 && strong(b + 1, up)) b++;
+        if (b + 1 >= n) continue;
+        const vt = up ? l[b + 1] : l[a - 1], vb = up ? h[a - 1] : h[b + 1];
+        if (!(vt > vb)) continue;
+        const vd = { up, top: vt, bot: vb, start: a, endRun: b, end: null, remTop: vt, remBot: vb };
+        for (let j = b + 2; j < n; j++) {
+          if (up) { if (l[j] < vd.remTop) vd.remTop = Math.max(vb, l[j]); if (vd.remTop <= vb) { vd.end = j; break; } }
+          else { if (h[j] > vd.remBot) vd.remBot = Math.min(vt, h[j]); if (vd.remBot >= vt) { vd.end = j; break; } }
+        }
+        voids.push(vd);
+      }
+    }
+
+    // delta profile: 10-candle swing zones split into 4 slices (slice 0 = the outer edge), buy / sell volume by overlap
+    const ldp = [], p10 = pivots(10), CAP = 5;
+    const fl = i => flowAt(i) || { buy: v[i] / 2, sell: v[i] / 2 };
+    const avgFlow = i => { let t = 0, k = 0; for (let j = Math.max(0, i - W_AVG); j <= i; j++) { const f = fl(j); t += f.buy + f.sell; k++; } return t / k || 1; };
+    for (const [side, list] of [["high", p10.hi], ["low", p10.lo]]) for (const i of list) {
+      const bsl = side === "high";
+      let zt = bsl ? h[i] : bot(i), zb = bsl ? top(i) : l[i];
+      const minH = R(i) * 0.3;
+      if (zt - zb < minH) { if (bsl) zb = zt - minH; else zt = zb + minH; }
+      const clash = ldp.find(z => z.side === side && !z.gone && (z.end == null || z.end > i) && zb <= z.top && zt >= z.bot);
+      if (clash) {                                              // overlapping zones: keep the more extreme one
+        if (bsl ? zt <= clash.top : zb >= clash.bot) continue;
+        clash.gone = true;
+      }
+      const z = { side, top: zt, bot: zb, start: i, end: null, buy: [0, 0, 0, 0], sell: [0, 0, 0, 0], used: 0, cap: CAP * avgFlow(i), sig: [] };
+      const qh = (zt - zb) / 4;
+      for (let j = i; j < n; j++) {
+        const L = l[j], H = h[j];
+        if (L <= zt && H >= zb) {
+          const f = fl(j), rng = Math.max(H - L, 1e-12);
+          for (let q = 0; q < 4; q++) {
+            const qt = bsl ? zt - q * qh : zb + (q + 1) * qh, qb = qt - qh;
+            const ov = H > L ? Math.max(0, Math.min(H, qt) - Math.max(L, qb)) / rng : (L <= qt && L >= qb ? 1 : 0);
+            z.buy[q] += f.buy * ov; z.sell[q] += f.sell * ov;
+            if (j > i) z.used += (f.buy + f.sell) * ov;
+          }
+        }
+        if (j <= i + 10) continue;                              // the zone only exists once its swing is confirmed
+        const f = fl(j), dl = f.buy - f.sell;
+        const pierced = bsl ? H > zt : L < zb, closedIn = bsl ? c[j] <= zt : c[j] >= zb;
+        if (pierced && closedIn) {
+          const tot = z.buy.reduce((s, x, q) => s + Math.abs(x - z.sell[q]), 0), outer = Math.abs(z.buy[0] - z.sell[0]);
+          if (bsl ? dl < 0 : dl > 0) z.sig.push({ i: j, kind: "REJ", text: `swept the ${bsl ? "buy" : "sell"}-side zone and closed back inside with ${bsl ? "selling" : "buying"} delta: rejection` });
+          else if (tot > 0 && outer < tot * 0.1) z.sig.push({ i: j, kind: "EXH", text: `dry sweep: the zone's outer slice holds only ${Math.round(outer / tot * 100)}% of its delta (exhaustion)` });
+        } else if ((bsl ? H >= zb : L <= zt) && closedIn && v[j] >= 1.8 * V(j) && (bsl ? dl > 0 && c[j] < (H + L) / 2 : dl < 0 && c[j] > (H + L) / 2))
+          z.sig.push({ i: j, kind: "ABS", text: `${(v[j] / V(j)).toFixed(1)}× volume of ${bsl ? "buying" : "selling"} into the zone, closed ${bsl ? "low" : "high"}: absorbed` });
+        if (bsl ? c[j] > zt : c[j] < zb) { z.end = j; break; }
+      }
+      z.health = Math.max(0, 1 - z.used / z.cap);
+      ldp.push(z);
+    }
+    const ldpShow = [];
+    for (const side of ["high", "low"]) {
+      const live = ldp.filter(z => z.side === side && !z.gone);
+      ldpShow.push(...live.filter(z => z.end == null).slice(-4), ...live.filter(z => z.end != null).slice(-3));
+    }
+    ldpShow.forEach(z => z.sig.forEach(s => events.push({ i: s.i, type: "ldp", kind: s.kind, side: z.side === "high" ? "sell" : "buy",
+      price: z.side === "high" ? z.top : z.bot, text: `${s.kind}: ${s.text}` })));
+
+    // sweeps: 5-candle swings. Wick: the next candle beyond the level closes back inside. Retest: a close beyond it,
+    // then within 50 candles a wick back through that closes on the breakout side again.
+    const sweeps = [], p5 = pivots(5);
+    for (const [side, list] of [["high", p5.hi], ["low", p5.lo]]) for (const i of list) {
+      const hiS = side === "high", L = hiS ? h[i] : l[i];
+      let broke = null;
+      for (let j = i + 6; j < n; j++) {
+        if (broke == null) {
+          if (!(hiS ? h[j] > L : l[j] < L)) continue;
+          if (hiS ? c[j] < L : c[j] > L) {
+            if (sweepMode !== "retest") sweeps.push({ side, kind: "wick", level: L, start: i, i: j, tip: hiS ? h[j] : l[j], bull: !hiS });
+            break;
+          }
+          if (sweepMode === "wick") break;
+          broke = j; continue;
+        }
+        if (hiS ? c[j] < L : c[j] > L) break;                   // fell back through: the breakout failed
+        if (hiS ? l[j] < L : h[j] > L) { sweeps.push({ side, kind: "retest", level: L, start: i, i: j, tip: hiS ? l[j] : h[j], bull: hiS, broke }); break; }
+        if (j - broke >= 50) break;
+      }
+    }
+    sweeps.forEach(s => {                                     // the sweep box lasts until a close beyond the wick tip, or 50 candles
+      s.end = null;
+      for (let j = s.i + 1; j < n && j <= s.i + 50; j++) {
+        if (s.bull ? c[j] < Math.min(s.tip, s.level) : c[j] > Math.max(s.tip, s.level)) { s.end = j; break; }
+      }
+      if (s.end == null && s.i + 50 < n) s.end = s.i + 50;
+      events.push({ i: s.i, type: "lsweep", side: s.bull ? "buy" : "sell", price: s.level,
+        text: s.kind === "wick" ? `wick ran the swing ${s.side} ${fmt(s.level)} to ${fmt(s.tip)} and closed back ${s.side === "high" ? "below" : "above"}`
+                                : `broke the swing ${s.side} ${fmt(s.level)}, then retested it (wick to ${fmt(s.tip)}) and closed ${s.side === "high" ? "above" : "below"} again` });
+    });
+    LS = { pools, swings, voids, ldp: ldpShow, sweeps, events };
+    lsKey = key;
+    return LS;
   }
 
   // ------------------------------------------------------------------ indicators: VWAP + two EMAs
@@ -240,7 +413,7 @@
           onchange: e => { ind.cvdReset = e.target.value; put("ind.cvdReset", ind.cvdReset); draw(); } },
           el("option", { value: "day" }, "daily"), el("option", { value: "week" }, "weekly"), el("option", { value: "view" }, "visible"));
           sel.value = ind.cvdReset; return sel; })()));
-    $("#inds").addEventListener("change", e => { if (e.target.type === "checkbox" && e.target.closest(".chip")?.textContent.includes("CVD")) { sizeCanvas(); draw(); } });
+    $("#inds").addEventListener("change", e => { if (e.target.type === "checkbox" && e.target.closest(".chip")?.textContent.includes("CVD")) { sizeCanvas(); draw(); if (needFlow()) loadFlow(); } });
   }
   indChips();
   function ema(c, n) {
@@ -392,7 +565,7 @@
       renderTop(); draw(); renderEvents(); renderBook();
       if (strat) loadStrategy();
       loadNews();
-      if (on.delta) loadFlow();
+      if (needFlow()) loadFlow();
     } catch (e) {
       if (my !== seq) return;
       if (reset || !D) { D = B = A = null; msg(e.message, true); renderTop(); renderBook(); draw(); }
@@ -580,7 +753,7 @@
       const dnv = a > 0 ? tot[a - 1] : -1, upv = z < rows - 1 ? tot[z + 1] : -1;
       if (upv >= dnv) acc += tot[++z]; else acc += tot[--a];
     }
-    const p = { lo, hi, step, rows, up, dn, tot, max: Math.max(...tot), poc, a, z,
+    const p = { lo, hi, step, rows, up, dn, tot, sum, max: Math.max(...tot), poc, a, z,
                 pocPx: lo + (poc + 0.5) * step, vah: lo + (z + 1) * step, val: lo + a * step };
     profCache = { key, p };
     return p;
@@ -653,6 +826,7 @@
   const setPinned = () => { pinned = view.s + view.n >= len(); };
   const indPanels = () => Object.keys(SD?.panels || {});
   const CVD_PANEL = "\u0000cvd", cvdOn = () => ind.cvd;
+  const needFlow = () => on.delta || on.ldp || ind.cvd;
   const panelsH = () => indPanels().length * (IND_H + GAP) + (cvdOn() ? CVD_H + GAP : 0);
   function sizeCanvas() {                                     // taller chart when the strategy has indicator panels
     let base = 560;
@@ -794,6 +968,86 @@
           cross(ctx, X(p.end), y, 4.5, p.result === "sweep" ? "#57606a" : col);
           tag(ctx, X(p.end) + 7, y, p.result === "sweep" ? "sweep" : "break", "#57606a", "left", "middle");
         }
+      });
+    }
+
+    // liquidity tools: pools, swings, voids, delta profile zones, sweeps (behind the candles; markers come later)
+    const LSd = liqSuite();
+    lsHits = [];
+    if (LSd) {
+      const xL = i => Math.max(0, X(i) - bw / 2), xR = j => j == null ? g.x1 : Math.min(g.x1, X(j));
+      const seen = (s, en) => (en ?? len() - 1) >= view.s && s < e;
+      const hit = (x0, x1, yy, lines) => { if (yy) lsHits.push({ x0, x1, y0: yy[0] - 1, y1: yy[1] + 1, lines }); };
+      const sideList = (arr, side, nLive, nDone) => { const a = arr.filter(z => z.side === side);
+        return [...a.filter(z => z.end == null).slice(-nLive), ...a.filter(z => z.end != null && seen(z.start, z.end)).slice(-nDone)]; };
+      if (on.lvoid) {
+        const vs = LSd.voids;
+        [...vs.filter(z => z.end == null).slice(-8), ...vs.filter(z => z.end != null && seen(z.start, z.end)).slice(-6)].forEach(z => {
+          if (!seen(z.start, z.end)) return;
+          const rgb = z.up ? "26,127,55" : "207,34,46", x0 = xL(z.start), x1 = xR(z.end);
+          const all = band(x0, x1, z.bot, z.top, `rgba(${rgb},.05)`, `rgba(${rgb},.35)`, [1, 3]);
+          const rt = z.up ? z.remTop : z.top, rb = z.up ? z.bot : z.remBot, open = (rt - rb) / (z.top - z.bot);
+          const yy = z.end == null && rt > rb ? band(x0, x1, rb, rt, `rgba(${rgb},.16)`, null) : null;
+          if (yy && x1 - x0 > 50) zTag(x1 - 4, (yy[0] + yy[1]) / 2, `${z.up ? "Bullish" : "Bearish"} void ${Math.round(open * 100)}% open`, z.up ? C.up : C.down, "right");
+          hit(x0, x1, all, [`Liquidity void (${z.up ? "bullish" : "bearish"}) ${fmt(z.bot)} – ${fmt(z.top)}`,
+            z.end == null ? `${Math.round(open * 100)}% still unfilled: ${fmt(rb)} – ${fmt(rt)}` : `filled ${fmtTime(B.t[z.end], true)}`,
+            `left by ${z.endRun - z.start + 1} strong candle${z.endRun > z.start ? "s" : ""} from ${fmtTime(B.t[z.start], true)}`]);
+        });
+      }
+      if (on.lpool) ["high", "low"].forEach(side => sideList(LSd.pools, side, 5, 4).forEach(p => {
+        if (!seen(p.start, p.end)) return;
+        const col = side === "high" ? C.liq : C.ssl, rgb = side === "high" ? "9,105,218" : "191,57,137", x0 = xL(p.start), x1 = xR(p.end);
+        const yy = band(x0, x1, p.bot, p.top, `rgba(${rgb},${p.end == null ? .16 : .06})`, p.end == null ? col : null, [3, 2]);
+        if (!yy) return;
+        ctx.fillStyle = col;
+        p.contacts.forEach(i => { if (i >= view.s && i < e) { ctx.beginPath(); ctx.arc(X(i), side === "high" ? yy[0] : yy[1], 2.5, 0, 7); ctx.fill(); } });
+        const txt = `Pool ×${p.contacts.length} · vol ${fmtVol(p.vol)}`;
+        if (p.end == null) zTag(g.x1 - 4, (yy[0] + yy[1]) / 2, txt, col, "right");
+        hit(x0, x1, yy, [`Liquidity pool (${side === "high" ? "highs: buy-side" : "lows: sell-side"}) ${fmt(p.bot)} – ${fmt(p.top)}`,
+          `${p.contacts.length} wick contacts · volume ${fmtVol(p.vol)}`,
+          p.end == null ? "still resting (no close beyond it yet)" : `closed through ${fmtTime(B.t[p.end], true)}`]);
+      }));
+      if (on.lswing) ["high", "low"].forEach(side => sideList(LSd.swings, side, 6, 4).forEach(s => {
+        if (!seen(s.start, s.end)) return;
+        const col = side === "high" ? C.down : C.up, rgb = side === "high" ? "207,34,46" : "26,127,55", x0 = X(s.start), x1 = xR(s.end);
+        const yy = band(x0, x1, s.bot, s.top, `rgba(${rgb},${s.end == null ? .10 : .04})`, null);
+        const y = Math.round(S.y(s.level)) + .5;
+        if (y > g.mainT && y < g.mainB) {
+          ctx.strokeStyle = col; ctx.lineWidth = s.end == null ? 1.4 : 1; ctx.setLineDash(s.end == null ? [] : [5, 4]);
+          line(ctx, x0, y, x1, y); ctx.setLineDash([]); ctx.lineWidth = 1;
+          if (s.start >= view.s) tag(ctx, x0, side === "high" ? y - 4 : y + 4, `${s.count} · ${fmtVol(s.vol)}`, col, "center", side === "high" ? "bottom" : "top");
+        }
+        hit(x0, x1, yy, [`Liquidity swing ${side} ${fmt(s.level)} (${fmtTime(B.t[s.start], true)})`,
+          `price came back into the swing area ${s.count}× · volume there ${fmtVol(s.vol)}`,
+          s.end == null ? "not broken yet" : `broken ${fmtTime(B.t[s.end], true)} (${side === "high" ? "bullish" : "bearish"})`]);
+      }));
+      if (on.ldp) LSd.ldp.forEach(z => {
+        if (!seen(z.start, z.end)) return;
+        const bsl = z.side === "high", col = bsl ? C.liq : C.ssl, x0 = xL(z.start), x1 = xR(z.end), qh = (z.top - z.bot) / 4, swept = z.end != null;
+        const ds = z.buy.map((b, q) => b - z.sell[q]), mx = Math.max(1e-12, ...ds.map(Math.abs));
+        ds.forEach((d, q) => {
+          const qt = bsl ? z.top - q * qh : z.bot + (q + 1) * qh;
+          band(x0, x1, qt - qh, qt, `rgba(${d >= 0 ? "26,127,55" : "207,34,46"},${((swept ? .04 : .08) + Math.abs(d) / mx * (swept ? .12 : .32)).toFixed(3)})`, null);
+        });
+        const yy = band(x0, x1, z.bot, z.top, "rgba(0,0,0,0)", col, swept ? [4, 3] : []);
+        const net = ds.reduce((s, x) => s + x, 0), sgn = x => (x >= 0 ? "+" : "−") + fmtVol(Math.abs(x));
+        if (yy && !swept) zTag(x1 - 4, (yy[0] + yy[1]) / 2, `${bsl ? "BSL" : "SSL"} ${Math.round(z.health * 100)}% · Δ ${sgn(net)}`, col, "right");
+        hit(x0, x1, yy, [`${bsl ? "Buy-side" : "Sell-side"} liquidity zone ${fmt(z.bot)} – ${fmt(z.top)}`,
+          `health ${Math.round(z.health * 100)}% (volume used ${fmtVol(z.used)} of ${fmtVol(z.cap)})${swept ? " · swept " + fmtTime(B.t[z.end], true) : ""}`,
+          ...ds.map((d, q) => `slice ${q + 1}${q === 0 ? " (outer edge)" : q === 3 ? " (inner)" : ""}: buy ${fmtVol(z.buy[q])} · sell ${fmtVol(z.sell[q])} · Δ ${sgn(d)}`),
+          FLOW?.real ? "delta from Binance taker volume" : "delta estimated from tick volume"]);
+      });
+      if (on.lsweep) LSd.sweeps.forEach(s => {
+        if (!seen(s.start, s.end ?? s.i)) return;
+        const col = s.bull ? C.up : C.down, rgb = s.bull ? "26,127,55" : "207,34,46", y = Math.round(S.y(s.level)) + .5;
+        if (y > g.mainT && y < g.mainB) {
+          ctx.strokeStyle = col; ctx.setLineDash(s.kind === "wick" ? [2, 3] : [6, 4]);
+          line(ctx, X(s.start), y, Math.min(g.x1, X(s.i)), y); ctx.setLineDash([]);
+        }
+        if (s.i >= e) return;
+        const yy = band(X(s.i), xR(s.end), Math.min(s.level, s.tip), Math.max(s.level, s.tip), `rgba(${rgb},.15)`, null);
+        hit(X(s.i), xR(s.end), yy, [`Liquidity sweep (${s.bull ? "bullish" : "bearish"}, ${s.kind === "wick" ? "wick" : "breakout + retest"})`,
+          `swing ${s.side} ${fmt(s.level)} → wick ${fmt(s.tip)} on ${fmtTime(B.t[s.i], true)}`]);
       });
     }
 
@@ -1072,6 +1326,24 @@
       if (ev.type === "exh" && on.exh) tri(ctx, x, base + (above ? -12 : 12), 6, C.exh, above);
     });
 
+    // liquidity tool markers: a thick line on each sweep candle, ABS / EXH / REJ bubbles on delta zones
+    if (LSd) {
+      if (on.lsweep) LSd.sweeps.forEach(s => {
+        if (s.i < view.s || s.i >= e) return;
+        ctx.strokeStyle = s.bull ? C.up : C.down; ctx.lineWidth = 3;
+        line(ctx, X(s.i), S.y(s.level), X(s.i), S.y(s.tip)); ctx.lineWidth = 1;
+      });
+      if (on.ldp) LSd.events.forEach(ev => {
+        if (ev.type !== "ldp" || ev.i < view.s || ev.i >= e) return;
+        const above = ev.side === "sell", y = above ? S.y(B.h[ev.i]) - 14 : S.y(B.l[ev.i]) + 14;
+        ctx.font = "600 10px " + getComputedStyle(document.body).fontFamily;
+        const w = ctx.measureText(ev.kind).width + 8, col = ev.kind === "REJ" ? (above ? C.down : C.up) : ev.kind === "ABS" ? C.abs : C.exh;
+        ctx.fillStyle = col; ctx.beginPath(); ctx.roundRect(X(ev.i) - w / 2, y - 7, w, 14, 7); ctx.fill();
+        ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(ev.kind, X(ev.i), y + .5);
+        ctx.font = "11px " + getComputedStyle(document.body).fontFamily;
+      });
+    }
+
     // economic news: a dashed line through the release candle and a flag at the top (hover = details)
     newsHits = [];
     newsGroups().forEach(gp => {
@@ -1175,13 +1447,14 @@
       }
     }
 
+    let dpV = null;
     // right side: delta = buy volume - sell volume per price row over the visible range
     if (on.delta) {
       const x0 = g.deltaX, w = g.DW;
       ctx.fillStyle = C.colBg; ctx.fillRect(x0, 0, w, g.H);
       ctx.strokeStyle = C.line; line(ctx, x0 + .5, 0, x0 + .5, g.H);
       caption(ctx, x0 + w / 2, "Delta (buy − sell)");
-      const dp = deltaProfile(view.s, e, Math.max(24, Math.min(64, Math.floor((g.mainB - g.mainT) / 8))));
+      const dp = dpV = deltaProfile(view.s, e, Math.max(24, Math.min(64, Math.floor((g.mainB - g.mainT) / 8))));
       if (dp) {
         const cx = x0 + w / 2, half = w / 2 - 6;
         ctx.strokeStyle = C.line; line(ctx, cx + .5, g.mainT, cx + .5, g.mainB);
@@ -1201,6 +1474,35 @@
         ctx.fillText(`Δ ${nd >= 0 ? "+" : "−"}${fmtVol(Math.abs(nd))} (${tb + ts ? (nd / (tb + ts) * 100).toFixed(0) : 0}%)`, x0 + w / 2, g.volT + 20);
         ctx.font = "11px " + getComputedStyle(document.body).fontFamily; ctx.fillStyle = C.axis;
         ctx.fillText(FLOW?.real ? "Binance taker volume" : "estimated from tick vol.", x0 + w / 2, g.volT + 38);
+      }
+    }
+
+    // hover on the volume profile / delta columns: that row's numbers
+    if (mouse && !drag && mouse.y > g.mainT && mouse.y < g.mainB && mouse.x >= g.x1 + AX) {
+      const px = S.p(mouse.y), rowOf = P => { const k = Math.floor((px - P.lo) / P.step); return k >= 0 && k < P.rows ? k : null; };
+      const pc = (x, t) => t > 0 ? (x / t * 100).toFixed(1) + "%" : "–";
+      let rows = null, P = null, k = null, x0 = 0, w = 0;
+      if (prof && on.prof && mouse.x >= g.profX && mouse.x < g.profX + g.PW && (k = rowOf(prof)) != null) {
+        P = prof; x0 = g.profX; w = g.PW;
+        rows = [`Volume profile ${fmt(P.lo + k * P.step)} – ${fmt(P.lo + (k + 1) * P.step)}`,
+          `Volume ${fx(P.tot[k])}  (${pc(P.tot[k], P.sum)} of the visible range)`,
+          `Up candles ${fx(P.up[k])}  ·  down candles ${fx(P.dn[k])}`,
+          k === P.poc ? "Point of control: the busiest row" : k >= P.a && k <= P.z ? "Inside the 70% value area" : "Outside the value area",
+          `Visible range total ${fx(P.sum)}`];
+      } else if (dpV && on.delta && mouse.x >= g.deltaX && mouse.x < g.deltaX + g.DW && (k = rowOf(dpV)) != null) {
+        P = dpV; x0 = g.deltaX; w = g.DW;
+        const b = P.buy[k], sl = P.sell[k], d = b - sl;
+        rows = [`Delta ${fmt(P.lo + k * P.step)} – ${fmt(P.lo + (k + 1) * P.step)}`,
+          `Buy ${fx(b)}  ·  sell ${fx(sl)}`,
+          `Δ ${d >= 0 ? "+" : "−"}${fx(Math.abs(d))}  (${b + sl ? (d / (b + sl) * 100).toFixed(1) : "0"}% of this row)`,
+          `Row = ${pc(b + sl, P.totBuy + P.totSell)} of the visible volume`,
+          FLOW?.real ? `Binance taker volume${FLOW.source && /PAXG/.test(FLOW.source) ? " (PAXG)" : ""}` : "estimated from tick volume"];
+      }
+      if (rows) {
+        const yTop = S.y(P.lo + (k + 1) * P.step), yBot = S.y(P.lo + k * P.step);
+        ctx.strokeStyle = "#1f2328"; ctx.lineWidth = 1; ctx.strokeRect(x0 + 2.5, yTop + .5, w - 5, Math.max(2, yBot - yTop - 1));
+        ctx.strokeStyle = C.cross; ctx.setLineDash([4, 4]); line(ctx, 0, (yTop + yBot) / 2, g.x1, (yTop + yBot) / 2); ctx.setLineDash([]);
+        tooltip(ctx, g, x0, mouse.y, rows);
       }
     }
 
@@ -1228,7 +1530,9 @@
       if (cvdOn()) { const c = cvdVals(view.s, view.s + view.n)?.[i]; if (c != null) lines.push(`CVD ${c >= 0 ? "+" : "−"}${fmtVol(Math.abs(c))}`); }
       if (indOn().length) { const iv = indVals();
         lines.push(["vwap", "ema1", "ema2"].filter(k => ind[k] && iv[k][i] != null).map(k => `${indName(k)} ${fmt(iv[k][i])}`).join("   ")); }
-      A.events.filter(ev => ev.i === i && shown(ev)).forEach(ev => lines.push("• " + label(ev)));
+      allEvents().filter(ev => ev.i === i && shown(ev)).forEach(ev => lines.push("• " + label(ev)));
+      lsHits.filter(h => mouse.x >= h.x0 && mouse.x <= h.x1 && mouse.y >= h.y0 && mouse.y <= h.y1).slice(-2)
+        .forEach(h => { lines.push(""); h.lines.forEach((t, k) => lines.push(k ? "   " + t : "▸ " + t)); });
       sigs().filter(s => s.i === i).forEach(s => lines.push(`• ${SD.strategy}: ${s.side.toUpperCase()} signal` +
         (s.sl != null ? ` · SL ${fmt(s.sl)}` : "") + (s.tp != null ? ` · TP ${fmt(s.tp)}` : "")));
       tooltip(ctx, g, X(i), mouse.y, lines);
@@ -1322,10 +1626,13 @@
 
   // ------------------------------------------------------------------ events table + order book summary
   const NAMES = { abs: "Absorption", exh: "Exhaustion", sweep: "Liquidity sweep", break: "Liquidity break", sig: "Strategy signal",
+                  lsweep: "Liquidity sweep (swing)", ldp: "Delta zone signal",
                   zone: "Demand / supply zone" };
   const shown = ev => (ev.type === "abs" && on.abs) || (ev.type === "exh" && on.exh) || ((ev.type === "sweep" || ev.type === "break") && on.liq)
-                      || (ev.type === "zone" && on.sd);
-  const label = ev => ev.type === "zone" ? (ev.side === "buy" ? "Demand zone formed" : "Supply zone formed")
+                      || (ev.type === "zone" && on.sd)
+                      || (ev.type === "lsweep" && on.lsweep) || (ev.type === "ldp" && on.ldp);
+  const allEvents = () => { const L = liqSuite(); return L ? [...A.events, ...L.events] : A.events; };
+  const label = ev => ev.type === "ldp" ? `${ev.kind} on ${ev.side === "sell" ? "buy" : "sell"}-side zone (${ev.side === "buy" ? "bullish" : "bearish"})` : ev.type === "zone" ? (ev.side === "buy" ? "Demand zone formed" : "Supply zone formed")
                                          : `${NAMES[ev.type]} (${ev.side === "buy" ? "bullish" : "bearish"})`;
   function renderEvents() {
     if (!B || !A) { $("#events").replaceChildren(); $("#evCount").textContent = ""; return; }
@@ -1333,13 +1640,13 @@
     const sList = sigs().filter(s => s.i >= view.s && s.i < e).map(s => ({ i: s.i, type: "sig", side: s.side, price: s.price,
       text: `${SD.strategy} ${s.side.toUpperCase()} on this candle's close` +
             (s.sl != null ? ` · SL ${fmt(s.sl)}` : "") + (s.tp != null ? ` · TP ${fmt(s.tp)}` : "") }));
-    const list = [...A.events.filter(ev => ev.i >= view.s && ev.i < e && shown(ev)), ...sList].sort((a, b) => b.i - a.i);
+    const list = [...allEvents().filter(ev => ev.i >= view.s && ev.i < e && shown(ev)), ...sList].sort((a, b) => b.i - a.i);
     const sig = `${view.s}|${view.n}|${len()}|${B.t[len() - 1]}|${list.length}|${list[0]?.i}|${Object.values(on).join()}|${sKey}|${sList.length}`;
     if (sig === lastEvSig) return;
     lastEvSig = sig;
     $("#evCount").textContent = `· ${list.length}`;
     table($("#events"), ["Time", "Event", "Direction", "Price", "Detail"], list.map(ev => el("tr", {},
-      el("td", { "data-sort": B.t[ev.i] }, fmtTime(B.t[ev.i], true)), el("td", {}, ev.type === "zone" ? (ev.side === "buy" ? "Demand zone" : "Supply zone") : NAMES[ev.type]),
+      el("td", { "data-sort": B.t[ev.i] }, fmtTime(B.t[ev.i], true)), el("td", {}, ev.type === "zone" ? (ev.side === "buy" ? "Demand zone" : "Supply zone") : ev.type === "ldp" ? `${NAMES.ldp} · ${ev.kind}` : NAMES[ev.type]),
       el("td", { class: ev.side === "buy" ? "ev-buy" : "ev-sell" }, ev.type === "sig" ? ev.side.toUpperCase() : ev.type === "zone" ? (ev.side === "buy" ? "Demand" : "Supply") : ev.side === "buy" ? "Bullish" : "Bearish"),
       el("td", {}, fmt(ev.price)), el("td", {}, ev.text))));
     if (!list.length) $("#events").append(el("tr", {}, el("td", { colspan: 5, class: "muted empty" },
