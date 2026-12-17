@@ -16,7 +16,7 @@
                   ["ldp", "Liquidity delta profile", "#1b7c83"], ["lsweep", "Liquidity sweeps", C.down]];
   const OFF_BY_DEFAULT = new Set(["lpool", "lswing", "lvoid", "ldp", "lsweep"]);
   const SWEEP_MODES = { both: "wicks + retests", wick: "wicks only", retest: "breakout + retest only" };
-  const AX = 74, TOP = 22, VOL_H = 78, TIME_H = 22, GAP = 6, MIN_N = 4, FP_MIN_BW = 54, CVD_H = 130, POLL_MS = 2000, IND_H = 64;
+  const AX = 74, TOP = 22, VOL_H = 96, TIME_H = 22, GAP = 6, MIN_N = 4, FP_MIN_BW = 54, CVD_H = 130, POLL_MS = 2000, IND_H = 64;
   const NEWS_COL = { High: "#cf222e", Medium: "#bf8700", Low: "#0969da", Holiday: "#8c959f" };
   const NEWS_RANK = { High: 3, Medium: 2, Low: 1, Holiday: 0 };
   const TF_SEC = { M1: 60, M5: 300, M15: 900, M30: 1800, H1: 3600, H4: 14400, D1: 86400 };
@@ -301,13 +301,19 @@
       if (p.contacts.length >= LQ.poolHits) pools.push(p);
     }
 
-    // swings: 14-candle swing, area = the wick (high to body top / body bottom to low); visits + volume until a close beyond
+    // swings: 14-candle swing, area = the wick (high to body top / body bottom to low), followed until a close beyond it.
+    // A visit = price leaving the area and coming back (candles in a row inside it are one visit; staying in it right after
+    // the swing is not a visit). Volume = each overlapping candle's volume times the share of its range inside the area.
     const swings = [], p14 = pivots(LQ.swing);
     for (const [side, list] of [["high", p14.hi], ["low", p14.lo]]) for (const i of list) {
       const hiS = side === "high", zt = hiS ? h[i] : bot(i), zb = hiS ? top(i) : l[i];
       const s = { side, top: zt, bot: zb, level: hiS ? h[i] : l[i], start: i, end: null, count: 0, vol: 0 };
+      let inside = true;                                       // the swing candle itself is in the area
       for (let j = i + 1; j < n; j++) {
-        if (l[j] <= zt && h[j] >= zb) { s.count++; s.vol += v[j]; }
+        const touch = l[j] <= zt && h[j] >= zb;
+        if (touch && !inside) s.count++;
+        inside = touch;
+        if (touch) s.vol += h[j] > l[j] ? v[j] * Math.max(0, Math.min(h[j], zt) - Math.max(l[j], zb)) / (h[j] - l[j]) : v[j];
         if (hiS ? c[j] > zt : c[j] < zb) { s.end = j; break; }
       }
       swings.push(s);
@@ -578,7 +584,7 @@
   async function load(reset) {
     const my = ++seq;
     clearTimeout(timer);
-    if (reset) { msg("Loading " + sym + " " + tf + "…"); lastEvSig = ""; }
+    if (reset) { msg("Loading " + sym + " " + tf + "…"); lastEvSig = ""; yMan.on = false; }
     history.replaceState(null, "", url());
     if (reset) { SD = null; sKey = ""; sErr = ""; }
     try {
@@ -871,7 +877,14 @@
     const h = base + panelsH() + "px";
     if (cv.style.height !== h) cv.style.height = h;
   }
+  // price scale: automatic (fits the visible candles) or manual after dragging / scrolling the price axis
+  const yMan = { on: false, lo: 0, hi: 0 };
+  let lastS = null, axDrag = null;
+  const onAxis = (x, y, g) => x >= g.axX && x < g.axX + AX && y >= g.mainT && y <= g.mainB;
+  const autoBtn = g => ({ x0: g.axX + 6, x1: g.axX + AX - 6, y0: g.mainB - 22, y1: g.mainB - 4 });
   function scaleY(g) {
+    if (yMan.on && yMan.hi > yMan.lo) { const { lo, hi } = yMan;
+      return { lo, hi, y: p => g.mainT + (hi - p) / (hi - lo) * (g.mainB - g.mainT), p: y => hi - (y - g.mainT) / (g.mainB - g.mainT) * (hi - lo) }; }
     let lo = Infinity, hi = -Infinity;
     for (let i = view.s; i < view.s + view.n; i++) { if (B.l[i] < lo) lo = B.l[i]; if (B.h[i] > hi) hi = B.h[i]; }
     if (pinned && D) { lo = Math.min(lo, D.bid); hi = Math.max(hi, D.ask); }
@@ -901,7 +914,7 @@
     ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, g.W, g.H);
     paintNav();
     if (!B || !len()) return;
-    const S = scaleY(g), bw = g.x1 / view.n, X = i => (i - view.s + 0.5) * bw, e = view.s + view.n;
+    const S = lastS = scaleY(g), bw = g.x1 / view.n, X = i => (i - view.s + 0.5) * bw, e = view.s + view.n;
     ctx.font = "11px " + getComputedStyle(document.body).fontFamily;
 
     // grid + price labels
@@ -915,6 +928,8 @@
     for (let i = view.s; i < e; i++) if (i % tStep === 0) tIdx.push(i);
     tIdx.forEach(i => { const x = Math.round(X(i)) + .5; line(ctx, x, g.mainT, x, g.volB); });
 
+    const clipMain = () => { ctx.save(); ctx.beginPath(); ctx.rect(0, 0, g.x1, g.mainB); ctx.clip(); };
+    clipMain();                                                  // a dragged price scale can push things past the price area
     // value area + POC
     const prof = on.prof ? profile(view.s, e, Math.max(24, Math.min(64, Math.floor((g.mainB - g.mainT) / 8)))) : null;
     if (prof) {
@@ -1050,7 +1065,8 @@
           if (s.start >= view.s) tag(ctx, x0, side === "high" ? y - 4 : y + 4, `${s.count} · ${fmtVol(s.vol)}`, col, "center", side === "high" ? "bottom" : "top");
         }
         hit(x0, x1, yy, [`Liquidity swing ${side} ${fmt(s.level)} (${fmtTime(B.t[s.start], true)})`,
-          `price came back into the swing area ${s.count}× · volume there ${fmtVol(s.vol)}`,
+          `price came back into the swing area ${s.count}× (separate visits)`,
+          `volume traded inside the area ≈ ${fx(s.vol)} (each candle's share of its range inside it)`,
           s.end == null ? "not broken yet" : `broken ${fmtTime(B.t[s.end], true)} (${side === "high" ? "bullish" : "bearish"})`]);
       }));
       if (on.ldp) LSd.ldp.forEach(z => {
@@ -1219,6 +1235,7 @@
       ctx.restore();
     }
 
+    ctx.restore();
     // strategy indicator panels (between the candles and the volume)
     const panelAxis = [];
     g.panels.forEach((P, j) => {
@@ -1331,25 +1348,70 @@
       ctx.font = "11px " + font;
     }
 
-    // volume panel
+    // volume panel: gradient bars (full colour at or above the average, faded below), smooth average line over a soft fill,
+    // a dot over spikes (2x average), header with the hovered (or last) candle's volume against its average
     let vmax = 0;
-    for (let i = view.s; i < e; i++) vmax = Math.max(vmax, B.v[i]);
-    const VY = x => g.volB - (vmax ? x / vmax : 0) * (VOL_H - 12);
+    for (let i = view.s; i < e; i++) vmax = Math.max(vmax, B.v[i], A.avgV[i] || 0);
+    const vTop = g.volT + 20, VY = x => g.volB - (vmax ? x / vmax : 0) * (g.volB - vTop);
+    ctx.fillStyle = "#fafbfc"; ctx.fillRect(0, g.volT, g.x1, g.volB - g.volT);
+    ctx.strokeStyle = C.grid; [0.5, 1].forEach(f => { const y = Math.round(VY(vmax * f)) + .5; line(ctx, 0, y, g.x1, y); });
     const flag = {};
     A.events.forEach(ev => { if ((ev.type === "abs" && on.abs) || (ev.type === "exh" && on.exh)) flag[ev.i] = ev.type; });
+    const vg = (rgb, a0, a1) => { const gr = ctx.createLinearGradient(0, vTop, 0, g.volB); gr.addColorStop(0, `rgba(${rgb},${a0})`); gr.addColorStop(1, `rgba(${rgb},${a1})`); return gr; };
+    const VG = { upHi: vg("26,127,55", .95, .5), upLo: vg("26,127,55", .38, .12), dnHi: vg("207,34,46", .95, .5), dnLo: vg("207,34,46", .38, .12) };
+    const vHov = mouse && !drag && !axDrag && mouse.x < g.x1 && mouse.y > g.mainT && mouse.y < g.volB
+      ? Math.max(view.s, Math.min(e - 1, view.s + Math.floor(mouse.x / bw))) : null;
+    const vbw = Math.max(1, Math.min(cw, bw - 1));
     for (let i = view.s; i < e; i++) {
-      ctx.fillStyle = flag[i] === "abs" ? C.abs : flag[i] === "exh" ? C.exh : B.c[i] >= B.o[i] ? "rgba(26,127,55,.35)" : "rgba(207,34,46,.35)";
-      const y = VY(B.v[i]);
-      ctx.fillRect(X(i) - cw / 2, y, cw, g.volB - y);
+      const up = B.c[i] >= B.o[i], big = A.avgV[i] && B.v[i] >= A.avgV[i], y = VY(B.v[i]), hgt = g.volB - y;
+      if (hgt < .5) continue;
+      ctx.fillStyle = flag[i] === "abs" ? C.abs : flag[i] === "exh" ? C.exh : VG[(up ? "up" : "dn") + (big ? "Hi" : "Lo")];
+      ctx.beginPath(); ctx.roundRect(X(i) - vbw / 2, y, vbw, hgt, vbw >= 4 ? [2, 2, 0, 0] : 0); ctx.fill();
+      if (i === vHov) { ctx.strokeStyle = "rgba(31,35,40,.55)"; ctx.stroke(); }
+      if (A.avgV[i] && B.v[i] >= 2 * A.avgV[i] && i < len() - 1) {
+        ctx.fillStyle = up ? C.up : C.down; ctx.beginPath(); ctx.arc(X(i), Math.max(vTop - 4, y - 4), 2.2, 0, 7); ctx.fill();
+      }
     }
-    ctx.strokeStyle = "#9a6700"; ctx.globalAlpha = .6; ctx.beginPath();
-    for (let i = view.s; i < e; i++) { const y = VY(A.avgV[i]); i === view.s ? ctx.moveTo(X(i), y) : ctx.lineTo(X(i), y); }
-    ctx.stroke(); ctx.globalAlpha = 1;
-    ctx.fillStyle = C.axis; ctx.textAlign = "left"; ctx.textBaseline = "top";
-    ctx.fillText(`Tick volume (max ${fmtVol(vmax)}) · line = ${W_AVG}-candle average`, 4, g.volT + 1);
+    const vpts = [];
+    for (let i = view.s; i < e; i++) if (A.avgV[i]) vpts.push([X(i), VY(A.avgV[i])]);
+    if (vpts.length > 1) {
+      const trace = () => { ctx.moveTo(vpts[0][0], vpts[0][1]);
+        for (let k = 1; k < vpts.length - 1; k++) ctx.quadraticCurveTo(vpts[k][0], vpts[k][1], (vpts[k][0] + vpts[k + 1][0]) / 2, (vpts[k][1] + vpts[k + 1][1]) / 2);
+        ctx.lineTo(vpts[vpts.length - 1][0], vpts[vpts.length - 1][1]); };
+      const af = ctx.createLinearGradient(0, vTop, 0, g.volB); af.addColorStop(0, "rgba(191,135,0,.20)"); af.addColorStop(1, "rgba(191,135,0,0)");
+      ctx.beginPath(); trace(); ctx.lineTo(vpts[vpts.length - 1][0], g.volB); ctx.lineTo(vpts[0][0], g.volB); ctx.closePath();
+      ctx.fillStyle = af; ctx.fill();
+      ctx.beginPath(); trace(); ctx.strokeStyle = "#bf8700"; ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.stroke(); ctx.lineWidth = 1;
+      const [lx, ly] = vpts[vpts.length - 1];
+      ctx.fillStyle = "#fff"; ctx.strokeStyle = "#bf8700"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(lx, ly, 3, 0, 7); ctx.fill(); ctx.stroke(); ctx.lineWidth = 1;
+    }
+    {                                                            // header
+      const k = vHov ?? e - 1, vk = B.v[k], ak = A.avgV[k], ff = getComputedStyle(document.body).fontFamily;
+      let x = 6; const y = g.volT + 10;
+      ctx.textAlign = "left"; ctx.textBaseline = "middle";
+      ctx.font = "600 11px " + ff; ctx.fillStyle = C.text; ctx.fillText("Tick volume", x, y); x += ctx.measureText("Tick volume").width + 8;
+      ctx.font = "700 12px " + ff; ctx.fillText(fmtVol(vk), x, y); x += ctx.measureText(fmtVol(vk)).width + 6;
+      if (ak) {
+        const r = vk / ak, txt = `${r.toFixed(1)}× avg`;
+        ctx.font = "600 10.5px " + ff; const w = ctx.measureText(txt).width + 10;
+        ctx.fillStyle = r >= 2 ? "#fff8c5" : r >= 1 ? "#dafbe1" : "#eaeef2";
+        ctx.beginPath(); ctx.roundRect(x, y - 8, w, 16, 8); ctx.fill();
+        ctx.fillStyle = r >= 2 ? "#7d4e00" : r >= 1 ? "#116329" : "#57606a"; ctx.fillText(txt, x + 5, y + .5); x += w + 8;
+      }
+      ctx.font = "11px " + ff; ctx.fillStyle = C.axis;
+      ctx.fillText(`${vHov != null ? fmtTime(B.t[k], true) : "last candle"} · avg ${ak ? fmtVol(ak) : "–"} · max ${fmtVol(vmax)}`, x, y);
+      const key = `${W_AVG}-candle average   ● 2× spike   faded = below average`;
+      const kw = ctx.measureText(key).width;
+      if (x + ctx.measureText("x".repeat(40)).width + kw < g.x1) {
+        const kx = g.x1 - kw - 6;
+        ctx.strokeStyle = "#bf8700"; ctx.lineWidth = 2; line(ctx, kx - 18, y, kx - 4, y); ctx.lineWidth = 1;
+        ctx.fillText(key, kx, y);
+      }
+    }
     ctx.strokeStyle = C.line; line(ctx, 0, g.volT - GAP / 2 + .5, g.x1, g.volT - GAP / 2 + .5);
 
     // markers
+    clipMain();
     A.events.forEach(ev => {
       if (ev.i < view.s || ev.i >= e) return;
       const x = X(ev.i), above = ev.side === "sell";
@@ -1376,6 +1438,7 @@
       });
     }
 
+    ctx.restore();
     // economic news: a dashed line through the release candle and a flag at the top (hover = details)
     newsHits = [];
     newsGroups().forEach(gp => {
@@ -1396,11 +1459,13 @@
 
     // live price
     if (D) {
+      clipMain();
       ctx.setLineDash([3, 3]);
       ctx.strokeStyle = C.ask; ctx.globalAlpha = .35; line(ctx, 0, S.y(D.ask), g.x1, S.y(D.ask)); ctx.globalAlpha = 1;
       const up = B.c[len() - 1] >= B.o[len() - 1];
       ctx.strokeStyle = up ? C.up : C.down; line(ctx, 0, S.y(D.bid), g.x1, S.y(D.bid));
       ctx.setLineDash([]);
+      ctx.restore();
     }
 
     // price axis
@@ -1411,8 +1476,21 @@
       ctx.fillText(f(hi), g.axX + 6, P.top + 8); ctx.fillText(f(lo), g.axX + 6, P.bot - 8); });
     ticks.forEach(p => { const y = S.y(p); if (y > g.mainT - 4 && y < g.mainB + 4) ctx.fillText(fmt(p), g.axX + 6, y); });
     if (D) {
-      const up = B.c[len() - 1] >= B.o[len() - 1];
-      axisTag(ctx, g, S.y(D.bid), fmt(D.bid), up ? C.up : C.down);
+      const up = B.c[len() - 1] >= B.o[len() - 1], yb = S.y(D.bid);
+      if (yb >= g.mainT && yb <= g.mainB) axisTag(ctx, g, yb, fmt(D.bid), up ? C.up : C.down);
+      else {                                                     // live price off-screen: pin it to the edge with an arrow
+        const ye = yb < g.mainT ? g.mainT + 8 : g.mainB - 8;
+        axisTag(ctx, g, ye, (yb < g.mainT ? "▲ " : "▼ ") + fmt(D.bid), up ? C.up : C.down);
+      }
+    }
+    if (yMan.on) {                                               // manual price scale: an "Auto" button resets it
+      const b = autoBtn(g), hov = mouse && mouse.x >= b.x0 && mouse.x <= b.x1 && mouse.y >= b.y0 && mouse.y <= b.y1;
+      ctx.fillStyle = hov ? "#0969da" : "#ddf4ff"; ctx.strokeStyle = "#0969da";
+      ctx.beginPath(); ctx.roundRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0, 4); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = hov ? "#fff" : "#0969da"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.font = "600 10.5px " + getComputedStyle(document.body).fontFamily;
+      ctx.fillText("↺ Auto", (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2 + .5);
+      ctx.font = "11px " + getComputedStyle(document.body).fontFamily;
     }
     ctx.fillStyle = C.axis; ctx.textAlign = "center"; ctx.textBaseline = "top";
     tIdx.forEach(i => ctx.fillText(fmtTime(B.t[i]), X(i), g.volB + 5));
@@ -1542,7 +1620,8 @@
     const nh = mouse && !drag ? (newsHitAt(mouse.x, mouse.y) ||
       (mouse.y > g.mainT && mouse.y < g.volB ? newsHits.find(h => Math.abs(mouse.x - h.line) <= 3) : null)) : null;
     showNewsTip(nh, mouse?.x, mouse?.y);
-    cv.style.cursor = drag ? "grabbing" : nh && newsHitAt(mouse.x, mouse.y) ? "pointer" : "";
+    cv.style.cursor = axDrag ? "ns-resize" : drag ? "grabbing" : nh && newsHitAt(mouse.x, mouse.y) ? "pointer"
+      : mouse && onAxis(mouse.x, mouse.y, g) ? (yMan.on && (b => mouse.y >= b.y0 && mouse.y <= b.y1)(autoBtn(g)) ? "pointer" : "ns-resize") : "";
     // crosshair + tooltip
     if (mouse && !drag && !nh && mouse.x < g.x1 && mouse.y < g.volB) {
       const i = Math.max(view.s, Math.min(e - 1, view.s + Math.floor(mouse.x / bw)));
@@ -1719,9 +1798,15 @@
 
   // ------------------------------------------------------------------ interaction: chart
   const after = () => { setPinned(); renderRange(); draw(); renderEvents(); if (SD) renderStrat(); };
+  const startMan = () => { if (!yMan.on && lastS) { yMan.lo = lastS.lo; yMan.hi = lastS.hi; } yMan.on = true; };
   cv.addEventListener("wheel", ev => {
     if (!B) return;
     ev.preventDefault();
+    if (onAxis(ev.offsetX, ev.offsetY, geom())) {                // wheel on the price axis: move prices up / down
+      startMan();
+      const step = (yMan.hi - yMan.lo) * 0.08 * Math.sign(ev.deltaY);
+      yMan.lo -= step; yMan.hi -= step; draw(); return;
+    }
     const g = geom(), mx = Math.min(ev.offsetX, g.x1), f = ev.deltaY > 0 ? 1.15 : 1 / 1.15;
     const anchor = view.s + mx / g.x1 * view.n, n = Math.round(view.n * f);
     view.n = Math.max(MIN_N, Math.min(len(), n));
@@ -1731,24 +1816,43 @@
   cv.addEventListener("pointerdown", ev => {
     const hit = newsHitAt(ev.offsetX, ev.offsetY);
     if (hit) { location.href = `/news?event=${encodeURIComponent(hit.list[0].id)}`; return; }   // flag: open its history
-    if (!B || ev.offsetX > geom().x1) return;
-    drag = { x: ev.clientX, s: view.s };
+    if (!B) return;
+    const g0 = geom();
+    if (yMan.on) { const b = autoBtn(g0);
+      if (ev.offsetX >= b.x0 && ev.offsetX <= b.x1 && ev.offsetY >= b.y0 && ev.offsetY <= b.y1) { yMan.on = false; draw(); return; } }
+    if (onAxis(ev.offsetX, ev.offsetY, g0)) {                    // drag the price axis: stretch / squeeze the price scale
+      startMan();
+      axDrag = { y: ev.clientY, lo: yMan.lo, hi: yMan.hi };
+      cv.setPointerCapture(ev.pointerId); draw(); return;
+    }
+    if (ev.offsetX > g0.x1) return;
+    drag = { x: ev.clientX, s: view.s, y: ev.clientY, lo: yMan.lo, hi: yMan.hi };
     cv.setPointerCapture(ev.pointerId);
     cv.style.cursor = "grabbing";
   });
   cv.addEventListener("pointermove", ev => {
     mouse = { x: ev.offsetX, y: ev.offsetY };
+    if (axDrag) {                                                // down = squeeze (more prices), up = stretch
+      const f = Math.exp((ev.clientY - axDrag.y) * 0.006), mid = (axDrag.lo + axDrag.hi) / 2, half = (axDrag.hi - axDrag.lo) / 2 * f;
+      yMan.lo = mid - half; yMan.hi = mid + half; draw(); return;
+    }
     if (drag) {
-      const bw = geom().x1 / view.n;
+      const g = geom(), bw = g.x1 / view.n;
       view.s = drag.s - Math.round((ev.clientX - drag.x) / bw);
+      if (yMan.on) {                                             // manual price scale: dragging the chart also moves it up / down
+        const sh = (ev.clientY - drag.y) * (drag.hi - drag.lo) / (g.mainB - g.mainT);
+        yMan.lo = drag.lo + sh; yMan.hi = drag.hi + sh;
+      }
       clampView(); after();
     } else draw();
   });
-  const endDrag = () => { if (drag) { drag = null; cv.style.cursor = ""; renderEvents(); } };
+  const endDrag = () => { if (axDrag) { axDrag = null; draw(); } if (drag) { drag = null; cv.style.cursor = ""; renderEvents(); } };
   cv.addEventListener("pointerup", endDrag);
   cv.addEventListener("pointercancel", endDrag);
   cv.addEventListener("pointerleave", () => { mouse = null; $("#newsTip").hidden = true; draw(); });
-  cv.addEventListener("dblclick", () => { view.n = Math.min(150, len()); view.s = len() - view.n; clampView(); after(); });
+  cv.addEventListener("dblclick", ev => {
+    if (onAxis(ev.offsetX, ev.offsetY, geom())) { yMan.on = false; draw(); return; }   // double-click the price axis: automatic again
+    view.n = Math.min(150, len()); view.s = len() - view.n; clampView(); after(); });
 
   // ------------------------------------------------------------------ interaction: time range slider
   const navIdx = x => { const m = nav._map; return m ? Math.round((x - 1) / (m.W - 2) * (m.n - 1)) : 0; };
