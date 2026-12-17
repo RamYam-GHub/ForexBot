@@ -248,6 +248,24 @@ class MT5Broker(Broker):
         return [{"price": float(b.price), "volume": float(getattr(b, "volume_dbl", 0) or b.volume),
                  "side": self._BOOK_SIDE.get(b.type, "buy")} for b in book]
 
+    def get_ticks_range(self, symbol: str, start, end, limit: int = 400_000) -> pd.DataFrame:
+        """Every quote change between start and end (UTC): columns bid, ask, indexed by UTC time. MT5 stores tick
+        times in server time, so the window is moved by the server's UTC offset before asking for it."""
+        s0, e0 = pd.Timestamp(start), pd.Timestamp(end)
+        guess = (s0 + pd.Timedelta(hours=2)).tz_localize(None)
+        off = guess - self._to_utc(pd.DatetimeIndex([guess]))[0].tz_localize(None)   # server time - UTC
+        f = int((s0.tz_localize(None) + off).timestamp()) - 60
+        t = int((e0.tz_localize(None) + off).timestamp()) + 60
+        with self._lock:
+            s = self._select(symbol)
+            ticks = mt5.copy_ticks_range(s.name, f, t, mt5.COPY_TICKS_INFO)
+        if ticks is None or len(ticks) == 0:
+            return pd.DataFrame(columns=["bid", "ask"])
+        df = pd.DataFrame(ticks[-limit:])
+        df["time"] = self._to_utc(pd.DatetimeIndex(pd.to_datetime(df["time_msc"], unit="ms")))
+        df = df.set_index("time")[["bid", "ask"]]
+        return df[(df.index >= s0) & (df.index < e0)]
+
     def get_tick(self, symbol: str) -> Tick:
         with self._lock:
             s = self._select(symbol)

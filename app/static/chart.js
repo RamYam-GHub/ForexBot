@@ -11,8 +11,8 @@
   const LAYERS = [["liq", "Liquidity zones", C.liq], ["sr", "Support / resistance", Z.sup], ["sd", "Demand / supply", Z.dem],
                   ["abs", "Absorption", C.abs], ["exh", "Exhaustion", C.exh],
                   ["walls", "Liquidity walls", C.ask], ["prof", "Volume profile", "#6e7781"], ["book", "Order book", C.bid],
-                  ["delta", "Delta (buy / sell)", "#8250df"]];
-  const AX = 74, TOP = 22, VOL_H = 78, TIME_H = 22, GAP = 6, MIN_N = 20, POLL_MS = 2000, IND_H = 64;
+                  ["delta", "Delta (buy / sell)", "#8250df"], ["foot", "Footprint (zoom in)", "#0a7f8c"]];
+  const AX = 74, TOP = 22, VOL_H = 78, TIME_H = 22, GAP = 6, MIN_N = 4, FP_MIN_BW = 54, POLL_MS = 2000, IND_H = 64;
   const NEWS_COL = { High: "#cf222e", Medium: "#bf8700", Low: "#0969da", Holiday: "#8c959f" };
   const NEWS_RANK = { High: 3, Medium: 2, Low: 1, Holiday: 0 };
   const TF_SEC = { M1: 60, M5: 300, M15: 900, M30: 1800, H1: 3600, H4: 14400, D1: 86400 };
@@ -45,7 +45,7 @@
   const markTf = () => document.querySelectorAll("#tfs button").forEach(b => b.classList.toggle("on", b.dataset.tf === tf));
   $("#layers").replaceChildren(...LAYERS.map(([k, label, col]) => {
     const box = el("input", { type: "checkbox", onchange: e => { on[k] = e.target.checked; put("layer." + k, on[k] ? "1" : "0");
-      lastEvSig = ""; if (k === "delta" && on.delta) loadFlow(); draw(); renderEvents(); } });
+      lastEvSig = ""; if (k === "delta" && on.delta) loadFlow(); if (k === "foot") FP.key = ""; draw(); renderEvents(); } });
     box.checked = on[k];
     return el("label", { class: "chip", title: "Show / hide " + label.toLowerCase() }, box, el("i", { style: "background:" + col }), label);
   }));
@@ -147,6 +147,49 @@
     }
     return flowCache.buy[i] == null ? null : { buy: flowCache.buy[i], sell: flowCache.sell[i], real: true };
   }
+  // ------------------------------------------------------------------ footprint: buy / sell volume by price inside each candle
+  // Shown once the candles are wide enough (zoomed in). Crypto: Binance 1-second / 1-minute taker volume.
+  // Forex and gold: MT5 ticks, buy when the bid ticked up, sell when it ticked down (an estimate).
+  const FP = { key: "", t0: 0, data: null, seq: 0, timer: null, err: "" };
+  function wantFoot(start, end) {
+    const key = `${sym}|${tf}|${start}|${end}`, forming = end > B.t[len() - 1];
+    if (key === FP.key && !(forming && Date.now() - FP.t0 > 5000)) return;
+    clearTimeout(FP.timer);
+    FP.timer = setTimeout(async () => {                       // wait until scrolling / zooming stops
+      FP.key = key; FP.t0 = Date.now();
+      const my = ++FP.seq;
+      let d = null;
+      try { d = await api(`/api/market/${encodeURIComponent(sym)}/footprint?timeframe=${tf}&start=${start}&end=${end}`); }
+      catch (e) { d = { source: null, error: e.message }; }
+      if (my !== FP.seq) return;
+      FP.data = d && d.source ? d : null; FP.err = d?.source ? "" : (d?.error || "no data");
+      draw();
+    }, key === FP.key ? 0 : 250);
+  }
+  // one candle's footprint in rows of `step`: {k0, buy[], sell[]} where row j covers (k0 + j) * step .. + step
+  function footRows(i, step) {
+    const d = FP.data, t0 = B.t[i], t1 = t0 + TF_SEC[tf];
+    if (!d || !d.t.length) return null;
+    let a = 0, b = d.t.length;
+    while (a < b) { const m = (a + b) >> 1; d.t[m] < t0 ? a = m + 1 : b = m; }
+    let z = a; while (z < d.t.length && d.t[z] < t1) z++;
+    if (z === a) return null;
+    const shift = d.real ? B.c[i] - d.c[z - 1] : 0;          // Binance prices moved onto the broker's quote
+    const rows = new Map();
+    const add = (k, bu, se) => { const r = rows.get(k) || [0, 0]; r[0] += bu; r[1] += se; rows.set(k, r); };
+    for (let j = a; j < z; j++) {
+      const lo = d.l[j] + shift, hi = d.h[j] + shift, k0 = Math.floor(lo / step), k1 = Math.floor(hi / step);
+      if (k0 === k1 || hi <= lo) { add(Math.floor((lo + hi) / 2 / step), d.buy[j], d.sell[j]); continue; }
+      for (let k = k0; k <= k1; k++) {
+        const ov = Math.min(hi, (k + 1) * step) - Math.max(lo, k * step);
+        if (ov > 0) add(k, d.buy[j] * ov / (hi - lo), d.sell[j] * ov / (hi - lo));
+      }
+    }
+    return rows;
+  }
+  const fq = x => x >= 1e4 ? fmtVol(x) : x >= 100 ? String(Math.round(x)) : x >= 10 ? x.toFixed(1).replace(/\.0$/, "") : x >= 1 ? x.toFixed(1).replace(/\.0$/, "") : x > 0 ? x.toFixed(2) : "0";
+  let fpHits = [];
+
   // buy and sell volume per price row over candles s..e, each candle's volume spread over its high-low range
   function deltaProfile(s, e, rows) {
     let lo = Infinity, hi = -Infinity;
@@ -172,10 +215,11 @@
 
   // ------------------------------------------------------------------ indicators: VWAP + two EMAs
   const EMA_LENS = [5, 8, 9, 10, 12, 13, 20, 21, 26, 34, 50, 55, 89, 100, 144, 200];
-  const IND_COL = { vwap: "#bf3989", ema1: "#e07000", ema2: "#6639ba" };
+  const IND_COL = { vwap: "#bf3989", ema1: "#e07000", ema2: "#6639ba", cvd: "#0969da" };
   const ind = { vwap: get("ind.vwap") !== "0", ema1: get("ind.ema1") !== "0", ema2: get("ind.ema2") !== "0",
                 len1: EMA_LENS.includes(+get("ind.len1")) ? +get("ind.len1") : 9,
-                len2: EMA_LENS.includes(+get("ind.len2")) ? +get("ind.len2") : 21 };
+                len2: EMA_LENS.includes(+get("ind.len2")) ? +get("ind.len2") : 21,
+                cvd: get("ind.cvd") === "1", cvdReset: ["day", "week", "view"].includes(get("ind.cvdReset")) ? get("ind.cvdReset") : "day" };
   let IV = null, ivKey = "";
   function indChips() {
     const box = (k, title) => { const b = el("input", { type: "checkbox", title,
@@ -189,7 +233,14 @@
       el("label", { class: "chip", title: "Exponential moving average of the close" },
         box("ema1", "Show / hide the first EMA"), el("i", { style: "background:" + IND_COL.ema1 }), "EMA", pick("len1")),
       el("label", { class: "chip", title: "Exponential moving average of the close" },
-        box("ema2", "Show / hide the second EMA"), el("i", { style: "background:" + IND_COL.ema2 }), "EMA", pick("len2")));
+        box("ema2", "Show / hide the second EMA"), el("i", { style: "background:" + IND_COL.ema2 }), "EMA", pick("len2")),
+      el("label", { class: "chip", title: "Cumulative volume delta: running total of buy − sell volume, in its own panel under the candles" },
+        box("cvd", "Show / hide the cumulative volume delta panel"), el("i", { style: "background:" + IND_COL.cvd }), "CVD",
+        (() => { const sel = el("select", { title: "When the running total restarts", "aria-label": "CVD restart",
+          onchange: e => { ind.cvdReset = e.target.value; put("ind.cvdReset", ind.cvdReset); draw(); } },
+          el("option", { value: "day" }, "daily"), el("option", { value: "week" }, "weekly"), el("option", { value: "view" }, "visible"));
+          sel.value = ind.cvdReset; return sel; })()));
+    $("#inds").addEventListener("change", e => { if (e.target.type === "checkbox" && e.target.closest(".chip")?.textContent.includes("CVD")) { sizeCanvas(); draw(); } });
   }
   indChips();
   function ema(c, n) {
@@ -220,6 +271,20 @@
     if (k !== ivKey) { ivKey = k; IV = { vwap: vwap(), ema1: ema(B.c, ind.len1), ema2: ema(B.c, ind.len2) }; }
     return IV;
   }
+  // cumulative volume delta: running sum of (buy − sell) per candle, restarting each UTC day / week or at the left edge
+  const cvdKey = i => ind.cvdReset === "week" ? Math.floor((B.t[i] / 86400 + 3) / 7) : Math.floor(B.t[i] / 86400);
+  function cvdVals(s, e) {
+    const out = new Array(len()).fill(null), from = ind.cvdReset === "view" ? s : 0;
+    let sum = 0, cur = null, any = false;
+    for (let i = from; i < e; i++) {
+      if (ind.cvdReset !== "view") { const k = cvdKey(i); if (k !== cur) { cur = k; sum = 0; } }
+      const f = flowAt(i);
+      if (!f) { out[i] = null; continue; }
+      sum += f.buy - f.sell; out[i] = sum; any = true;
+    }
+    return any ? out : null;
+  }
+  const cvdRestart = i => ind.cvdReset !== "view" && i > 0 && cvdKey(i) !== cvdKey(i - 1);
   const indName = k => k === "vwap" ? "VWAP" : `EMA ${k === "ema1" ? ind.len1 : ind.len2}`;
   const indOn = () => ["ema2", "ema1", "vwap"].filter(k => ind[k]);
 
@@ -572,9 +637,9 @@
     const BW = on.book ? Math.round(Math.min(140, Math.max(90, W * 0.11))) : 0;
     const DW = on.delta ? Math.round(Math.min(140, Math.max(90, W * 0.11))) : 0;
     const x1 = Math.max(100, W - AX - PW - BW - DW);
-    const ind = indPanels(), k = ind.length;                 // strategy indicator panels (score, ADX, RSI ...)
+    const ind = indPanels(), k = ind.length + (cvdOn() ? 1 : 0);   // strategy indicator panels (score, ADX, RSI ...) + CVD
     const mainB = H - TIME_H - VOL_H - GAP - k * (IND_H + GAP);
-    const panels = ind.map((name, j) => ({ name, top: mainB + GAP + j * (IND_H + GAP), bot: mainB + GAP + j * (IND_H + GAP) + IND_H }));
+    const panels = (cvdOn() ? [...ind, CVD_PANEL] : ind).map((name, j) => ({ name, top: mainB + GAP + j * (IND_H + GAP), bot: mainB + GAP + j * (IND_H + GAP) + IND_H }));
     const volT = mainB + GAP + k * (IND_H + GAP);
     return { W, H, PW, BW, DW, x1, axX: x1, profX: x1 + AX, bookX: x1 + AX + PW, deltaX: x1 + AX + PW + BW, mainT: TOP, mainB, panels, volT, volB: volT + VOL_H };
   }
@@ -585,15 +650,17 @@
   }
   const setPinned = () => { pinned = view.s + view.n >= len(); };
   const indPanels = () => Object.keys(SD?.panels || {});
+  const CVD_PANEL = "\u0000cvd", cvdOn = () => ind.cvd;
+  const panelCount = () => indPanels().length + (cvdOn() ? 1 : 0);
   function sizeCanvas() {                                     // taller chart when the strategy has indicator panels
     let base = 560;
     const fsEl = document.fullscreenElement || document.querySelector("#sec-chart.mk-max");
     if (fsEl) {                                                // full screen: fill the screen below the toolbar
       const z = parseFloat(document.documentElement.style.zoom) || 1;
       const top = (cv.getBoundingClientRect().top - fsEl.getBoundingClientRect().top) / (z === 1 ? 1 : z) + fsEl.scrollTop;
-      base = Math.max(420, window.innerHeight / z - top - nav.clientHeight - 40 - indPanels().length * (IND_H + GAP));
+      base = Math.max(420, window.innerHeight / z - top - nav.clientHeight - 40 - panelCount() * (IND_H + GAP));
     }
-    const h = base + indPanels().length * (IND_H + GAP) + "px";
+    const h = base + panelCount() * (IND_H + GAP) + "px";
     if (cv.style.height !== h) cv.style.height = h;
   }
   function scaleY(g) {
@@ -728,9 +795,69 @@
       });
     }
 
-    // candles
+    // candles (zoomed in with the footprint layer on: each candle becomes a column of buy × sell volume by price)
     const cw = Math.max(1, Math.min(18, bw * 0.68));
-    for (let i = view.s; i < e; i++) {
+    const foot = on.foot && bw >= FP_MIN_BW;
+    fpHits = [];
+    if (on.foot) {
+      ctx.fillStyle = C.axis; ctx.textAlign = "left"; ctx.textBaseline = "top";
+      if (!foot) ctx.fillText(`Footprint: zoom in to about ${Math.floor(g.x1 / FP_MIN_BW)} candles or fewer (mouse wheel)`, 4, 4);
+      else {
+        wantFoot(B.t[view.s], B.t[e - 1] + TF_SEC[tf]);
+        ctx.fillText(FP.data ? `Footprint · ${FP.data.source}: ${FP.data.detail} · sell × buy${FP.data.real ? "" : " (estimated)"}`
+                             : FP.err ? `Footprint unavailable: ${FP.err}` : "Footprint · loading…", 4, 4);
+      }
+    }
+    if (foot && FP.data) {
+      const step = niceStep(15 * (S.hi - S.lo) / (g.mainB - g.mainT), 1);
+      ctx.save(); ctx.beginPath(); ctx.rect(0, g.mainT - 4, g.x1, g.mainB - g.mainT + 8); ctx.clip();
+      for (let i = view.s; i < e; i++) {
+        const rows = footRows(i, step), up = B.c[i] >= B.o[i], xc = X(i), col = up ? C.up : C.down;
+        const x0 = xc - bw * .47, x1 = xc + bw * .47, cx0 = x0 + 7;
+        // thin candle at the left edge of the column
+        ctx.strokeStyle = col; ctx.fillStyle = col; line(ctx, x0 + 2.5, S.y(B.h[i]), x0 + 2.5, S.y(B.l[i]));
+        const by0 = S.y(Math.max(B.o[i], B.c[i])), by1 = S.y(Math.min(B.o[i], B.c[i]));
+        ctx.fillRect(x0 + .5, by0, 4, Math.max(1, by1 - by0));
+        if (!rows || !rows.size) continue;
+        const ks = [...rows.keys()].sort((a, b) => a - b);
+        let maxD = 1e-9, poc = ks[0], tb = 0, ts = 0;
+        ks.forEach(k => { const [bu, se] = rows.get(k); maxD = Math.max(maxD, Math.abs(bu - se)); tb += bu; ts += se;
+                          const [pb, ps] = rows.get(poc); if (bu + se > pb + ps) poc = k; });
+        const w = x1 - cx0, mid = cx0 + w / 2;
+        ks.forEach(k => {
+          const [bu, se] = rows.get(k), yT = S.y((k + 1) * step), yB = S.y(k * step), h = yB - yT, d = bu - se;
+          ctx.globalAlpha = .1 + .45 * Math.abs(d) / maxD;
+          ctx.fillStyle = d >= 0 ? C.up : C.down; ctx.fillRect(cx0, yT + .5, w, h - 1);
+          ctx.globalAlpha = 1;
+          if (k === poc) { ctx.strokeStyle = C.poc; ctx.lineWidth = 1.5; ctx.strokeRect(cx0 + .5, yT + 1, w - 1, h - 2); ctx.lineWidth = 1; }
+          fpHits.push({ i, x0: cx0, x1, y0: yT, y1: yB, lo: k * step, hi: (k + 1) * step, buy: bu, sell: se });
+          if (h < 9) return;
+          // diagonal imbalance: buying here vs selling one row lower (and the reverse) at 3 : 1 or more
+          const below = rows.get(k - 1), above = rows.get(k + 1);
+          const bImb = bu > 0 && below && bu >= 3 * below[1], sImb = se > 0 && above && se >= 3 * above[0];
+          ctx.textBaseline = "middle"; ctx.font = `${Math.min(11, h - 2)}px ${getComputedStyle(document.body).fontFamily}`;
+          const ym = yT + h / 2;
+          if (w >= 62) {
+            ctx.textAlign = "right"; ctx.fillStyle = sImb ? "#a40e26" : "#24292f"; ctx.font = (sImb ? "bold " : "") + ctx.font.replace(/^bold /, "");
+            ctx.fillText(fq(se), mid - 5, ym);
+            ctx.textAlign = "center"; ctx.fillStyle = "#8c959f"; ctx.font = ctx.font.replace(/^bold /, ""); ctx.fillText("×", mid, ym);
+            ctx.textAlign = "left"; ctx.fillStyle = bImb ? "#116329" : "#24292f"; ctx.font = (bImb ? "bold " : "") + ctx.font;
+            ctx.fillText(fq(bu), mid + 5, ym);
+          } else {
+            ctx.textAlign = "center"; ctx.fillStyle = "#24292f"; ctx.fillText((d >= 0 ? "+" : "−") + fq(Math.abs(d)), mid, ym);
+          }
+          ctx.font = "11px " + getComputedStyle(document.body).fontFamily;
+        });
+        // candle delta under the column
+        const dd = tb - ts, yl = S.y(ks[0] * step) + 3;
+        ctx.textAlign = "center"; ctx.textBaseline = "top"; ctx.font = "bold 11px " + getComputedStyle(document.body).fontFamily;
+        ctx.fillStyle = dd >= 0 ? "#116329" : "#a40e26";
+        ctx.fillText(`Δ ${dd >= 0 ? "+" : "−"}${fq(Math.abs(dd))}`, mid, yl);
+        ctx.font = "11px " + getComputedStyle(document.body).fontFamily;
+      }
+      ctx.restore();
+    }
+    if (!(foot && FP.data)) for (let i = view.s; i < e; i++) {
       const up = B.c[i] >= B.o[i], x = Math.round(X(i)) + .5, col = up ? C.up : C.down;
       ctx.strokeStyle = col; ctx.fillStyle = col;
       line(ctx, x, S.y(B.h[i]), x, S.y(B.l[i]));
@@ -807,6 +934,7 @@
     // strategy indicator panels (between the candles and the volume)
     const panelAxis = [];
     g.panels.forEach((P, j) => {
+      if (P.name === CVD_PANEL) return drawCvd(P);
       const d = SD.panels[P.name], vals = d.values;
       let lo = d.range?.[0], hi = d.range?.[1];
       if (lo == null || hi == null) {
@@ -833,6 +961,39 @@
       ctx.fillText(`${P.name}${last != null ? "  " + (+last.toFixed(2)) : ""}${(d.levels || []).length ? "  · lines " + d.levels.join(" / ") : ""}`, 4, P.top + 2);
       panelAxis.push([P, hi, lo]);
     });
+
+    function drawCvd(P) {
+      const cv = cvdVals(view.s, e);
+      ctx.fillStyle = "#fbfcfd"; ctx.fillRect(0, P.top, g.x1, IND_H);
+      ctx.strokeStyle = C.line; line(ctx, 0, P.top - GAP / 2 + .5, g.x1, P.top - GAP / 2 + .5);
+      ctx.fillStyle = C.axis; ctx.textAlign = "left"; ctx.textBaseline = "top";
+      if (!cv) { ctx.fillText("CVD · no buy/sell volume for these candles", 4, P.top + 2); return; }
+      let lo = 0, hi = 0, last = null;
+      for (let i = view.s; i < e; i++) if (cv[i] != null) { lo = Math.min(lo, cv[i]); hi = Math.max(hi, cv[i]); last = cv[i]; }
+      if (!(hi > lo)) hi = lo + 1;
+      const pad = (hi - lo) * .08; lo -= pad; hi += pad;
+      const PY = v => P.bot - (v - lo) / (hi - lo) * (P.bot - P.top - 4) - 2, y0 = Math.round(PY(0)) + .5;
+      ctx.save(); ctx.beginPath(); ctx.rect(0, P.top, g.x1, IND_H); ctx.clip();
+      // light fill: green above zero, red below
+      ctx.globalAlpha = .12;
+      for (let i = view.s; i < e; i++) if (cv[i] != null) {
+        ctx.fillStyle = cv[i] >= 0 ? "#1a7f37" : "#cf222e";
+        const y = PY(cv[i]); ctx.fillRect(X(i) - cw / 2, Math.min(y, y0), cw, Math.abs(y - y0));
+      }
+      ctx.globalAlpha = 1;
+      ctx.setLineDash([3, 3]); ctx.strokeStyle = "#8c959f"; line(ctx, 0, y0, g.x1, y0); ctx.setLineDash([]);
+      ctx.strokeStyle = IND_COL.cvd; ctx.lineWidth = 1.8; ctx.beginPath();
+      let pen = false;
+      for (let i = view.s; i < e; i++) {
+        if (cv[i] == null || cvdRestart(i)) { pen = false; if (cv[i] == null) continue; }
+        pen ? ctx.lineTo(X(i), PY(cv[i])) : ctx.moveTo(X(i), PY(cv[i])); pen = true;
+      }
+      ctx.stroke(); ctx.lineWidth = 1; ctx.restore();
+      ctx.fillStyle = C.axis; ctx.textAlign = "left"; ctx.textBaseline = "top";
+      const rs = { day: "restarts 00:00 UTC", week: "restarts Monday 00:00 UTC", view: "from the left edge" }[ind.cvdReset];
+      ctx.fillText(`CVD ${last != null ? (last >= 0 ? "+" : "−") + fmtVol(Math.abs(last)) : ""}  · ${rs} · ${FLOW?.real ? "Binance taker volume" : "estimated from tick volume"}`, 4, P.top + 2);
+      panelAxis.push([P, hi, lo, true]);
+    }
 
     // volume panel
     let vmax = 0;
@@ -892,7 +1053,8 @@
     ctx.fillStyle = "#fff"; ctx.fillRect(g.axX, 0, AX, g.H);
     ctx.strokeStyle = C.line; line(ctx, g.axX + .5, 0, g.axX + .5, g.H);
     ctx.fillStyle = C.axis; ctx.textAlign = "left"; ctx.textBaseline = "middle";
-    panelAxis.forEach(([P, hi, lo]) => { ctx.fillText(String(+hi.toFixed(2)), g.axX + 6, P.top + 8); ctx.fillText(String(+lo.toFixed(2)), g.axX + 6, P.bot - 8); });
+    panelAxis.forEach(([P, hi, lo, vol]) => { const f = v => vol ? (v < 0 ? "−" : "") + fmtVol(Math.abs(v)) : String(+v.toFixed(2));
+      ctx.fillText(f(hi), g.axX + 6, P.top + 8); ctx.fillText(f(lo), g.axX + 6, P.bot - 8); });
     ticks.forEach(p => { const y = S.y(p); if (y > g.mainT - 4 && y < g.mainB + 4) ctx.fillText(fmt(p), g.axX + 6, y); });
     if (D) {
       const up = B.c[len() - 1] >= B.o[len() - 1];
@@ -1011,6 +1173,9 @@
       const fl = flowAt(i);
       if (fl) lines.push(`Delta ${fl.buy - fl.sell >= 0 ? "+" : "−"}${fmtVol(Math.abs(fl.buy - fl.sell))}  (buy ${fmtVol(fl.buy)} / sell ${fmtVol(fl.sell)})` +
                          (fl.real ? "" : " est."));
+      const fh = fpHits.find(h => h.i === i && mouse.y >= h.y0 && mouse.y < h.y1);
+      if (fh) lines.push(`Footprint ${fmt(fh.lo)} – ${fmt(fh.hi)}: sell ${fq(fh.sell)} × buy ${fq(fh.buy)}  (Δ ${fh.buy - fh.sell >= 0 ? "+" : "−"}${fq(Math.abs(fh.buy - fh.sell))}${FP.data?.unit ? " " + FP.data.unit : ""})`);
+      if (cvdOn()) { const c = cvdVals(view.s, view.s + view.n)?.[i]; if (c != null) lines.push(`CVD ${c >= 0 ? "+" : "−"}${fmtVol(Math.abs(c))}`); }
       if (indOn().length) { const iv = indVals();
         lines.push(["vwap", "ema1", "ema2"].filter(k => ind[k] && iv[k][i] != null).map(k => `${indName(k)} ${fmt(iv[k][i])}`).join("   ")); }
       A.events.filter(ev => ev.i === i && shown(ev)).forEach(ev => lines.push("• " + label(ev)));

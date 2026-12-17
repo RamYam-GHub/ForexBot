@@ -700,6 +700,74 @@ def market_flow(symbol: str, timeframe: str = "M15", bars: int = 1000):
         return {"source": None, "error": str(e)}
 
 
+def _tick_footprint(symbol: str, timeframe: str, start: int, end: int) -> dict:
+    """Footprint for symbols without public trades (forex, gold): each quote change counts as one tick of volume,
+    a buy when the bid ticked up and a sell when it ticked down (an unchanged bid keeps the last direction).
+    Falls back to M1 candles split by where they closed in their range when the broker has no tick history."""
+    s0, e0 = pd.Timestamp(start, unit="s", tz="UTC"), pd.Timestamp(end, unit="s", tz="UTC")
+    step = TIMEFRAME_SECONDS[timeframe]
+    try:
+        digits = int(getattr(broker.symbol_info(symbol), "digits", 5))
+    except Exception:
+        digits = 5
+    ticks = None
+    if hasattr(broker, "get_ticks_range"):
+        try:
+            ticks = broker.get_ticks_range(symbol, s0, e0)
+        except Exception as e:
+            logging.getLogger("api").info("ticks %s: %s", symbol, e)
+    if ticks is not None and len(ticks):
+        bid = ticks["bid"].to_numpy()
+        ts = ticks.index.as_unit("s").asi8
+        agg: dict = {}
+        last, side = None, 1
+        for t, p in zip(ts, bid):
+            if last is not None and p != last:
+                side = 1 if p > last else -1
+            last = p
+            k = (int(t) // step * step, round(float(p), digits))
+            v = agg.setdefault(k, [0, 0])
+            v[0 if side > 0 else 1] += 1
+        keys = sorted(agg)
+        px = [k[1] for k in keys]
+        return {"source": "MT5 ticks", "real": False, "unit": "ticks",
+                "detail": "quote changes; buy = bid ticked up, sell = bid ticked down",
+                "t": [k[0] for k in keys], "h": px, "l": px, "c": px,
+                "buy": [agg[k][0] for k in keys], "sell": [agg[k][1] for k in keys]}
+    if timeframe == "M1":
+        return {"source": None, "error": "no tick history from the broker"}
+    df = broker.get_bars_range(symbol, "M1", s0, e0 - pd.Timedelta(seconds=1))
+    if df is None or not len(df):
+        return {"source": None, "error": "no M1 candles from the broker"}
+    rng = (df["high"] - df["low"]).where(lambda r: r > 0)
+    f = ((df["close"] - df["low"]) / rng).fillna(.5)
+    return {"source": "MT5 M1 candles", "real": False, "unit": "ticks",
+            "detail": "M1 tick volume, split by where each minute closed in its range",
+            "t": [int(x) for x in df.index.as_unit("s").asi8], "h": df["high"].round(digits).tolist(),
+            "l": df["low"].round(digits).tolist(), "c": df["close"].round(digits).tolist(),
+            "buy": (df["volume"] * f).round(2).tolist(), "sell": (df["volume"] * (1 - f)).round(2).tolist()}
+
+
+@app.get("/api/market/{symbol}/footprint", dependencies=[api])
+def market_footprint(symbol: str, timeframe: str = "M15", start: int = 0, end: int = 0):
+    """Footprint data for the candles from `start` to `end` (epoch seconds; end = the last candle's close time):
+    small slices of volume with their price range and buy / sell split. The chart bins them into price rows.
+    Crypto: real taker volume from Binance 1-second / 1-minute klines. Forex and gold: MT5 ticks (estimated)."""
+    if timeframe not in TIMEFRAME_SECONDS:
+        raise HTTPException(400, f"Unknown timeframe {timeframe}")
+    step = TIMEFRAME_SECONDS[timeframe]
+    if end <= start or (end - start) // step > 60:
+        raise HTTPException(400, "Footprint covers 1 to 60 candles")
+    pair = binance_pair(symbol)
+    try:
+        if pair:
+            return binance.footprint(pair, timeframe, int(start), int(end))
+        return _tick_footprint(symbol, timeframe, int(start), int(end))
+    except Exception as e:
+        logging.getLogger("api").info("footprint %s: %s", symbol, e)
+        return {"source": None, "error": str(e)}
+
+
 @app.get("/api/market/{symbol}/strategy", dependencies=[api])
 def market_strategy(symbol: str, strategy: str, timeframe: str = "M15", bars: int = 1000, params: str = ""):
     """Chart page: a strategy applied to the chart's candles: its indicator lines, and the BUY / SELL signals

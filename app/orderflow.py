@@ -4,6 +4,7 @@
   so its levels line up with the chart, and grouped into round price steps.
 * Buy / sell volume per candle: Binance klines carry the taker-buy volume, so delta = buy - sell is real traded
   flow, not an estimate.
+* Footprint: the same taker volume from 1-second (or 1-minute) klines, so each candle's volume can be split by price.
 
 Forex and gold have no public order book (no central exchange), so this only covers crypto pairs.
 """
@@ -60,6 +61,11 @@ def group_book(bids: list, asks: list, shift: float) -> tuple[list[dict], float]
     return [{"price": p, "volume": round(v, 6), "side": s} for (s, p), v in out.items()], step
 
 
+# chart timeframe -> kline interval used for the footprint (about 60-900 klines per candle)
+FOOT_INTERVAL = {"M1": ("1s", 1), "M5": ("1s", 1), "M15": ("1s", 1), "M30": ("1m", 60), "H1": ("1m", 60),
+                 "H4": ("1m", 60), "D1": ("1m", 60)}
+
+
 class Binance:
     def __init__(self) -> None:
         self._http = httpx.Client(timeout=8, headers={"User-Agent": "forex-bot/1.0"})
@@ -92,6 +98,36 @@ class Binance:
         shift = (broker_mid - mid) if broker_mid else 0.0
         levels, step = group_book(d["bids"], d["asks"], shift)
         return levels, {"source": f"Binance {pair}", "shift": round(shift, 2), "step": step, "mid": mid}
+
+    def footprint(self, pair: str, timeframe: str, start: int, end: int) -> dict:
+        """Klines (1 s for M1-M15 charts, 1 min above) from start to end (epoch seconds): time, high, low, close and
+        taker buy / sell volume each. Fetched in blocks of 1,000 klines; finished blocks are kept an hour."""
+        interval, sec = FOOT_INTERVAL[timeframe]
+        block = 1000 * sec
+        now = time.time()
+        t, h, l, c, buy, sell = [], [], [], [], [], []
+        for b0 in range(start // block * block, end, block):
+            if b0 > now:
+                break
+
+            def fetch(b0=b0):
+                r = self._http.get(f"{API}/klines", params={"symbol": pair, "interval": interval, "limit": 1000,
+                                                           "startTime": b0 * 1000, "endTime": (b0 + block) * 1000 - 1})
+                r.raise_for_status()
+                return r.json()
+            rows = self._get(("foot", pair, interval, b0), 3600 if b0 + block < now - 5 else 3, fetch)
+            for k in rows:
+                ts = k[0] // 1000
+                if start <= ts < end and float(k[5]) > 0:
+                    t.append(ts); h.append(float(k[2])); l.append(float(k[3])); c.append(float(k[4]))
+                    buy.append(round(float(k[9]), 6)); sell.append(round(float(k[5]) - float(k[9]), 6))
+        with self._lock:                                       # keep the cache from growing without limit
+            if len(self._cache) > 600:
+                for key in sorted(self._cache, key=lambda k: self._cache[k][0])[:200]:
+                    self._cache.pop(key, None)
+        return {"source": f"Binance {pair}", "real": True, "unit": pair[:-4],
+                "detail": f"{interval} klines, taker buy / sell volume", "t": t, "h": h, "l": l, "c": c,
+                "buy": buy, "sell": sell}
 
     def flow(self, pair: str, timeframe: str, bars: int) -> dict:
         """Taker buy and sell volume per Binance kline, enough to cover `bars` chart candles. Kept 15 s."""
