@@ -25,7 +25,7 @@ from app.history import build_history
 from app.indicators import atr
 from app.models import TIMEFRAME_SECONDS, BotConfig, BotSettings, Side, resolve_stops
 from app.news import News
-from app.orderflow import Binance, binance_pair
+from app.orderflow import Binance, binance_pair, gold_pair
 from app.notifier import TelegramNotifier, esc
 from app.storage import BotStore
 from app.app_settings import AppSettings
@@ -752,7 +752,8 @@ def _tick_footprint(symbol: str, timeframe: str, start: int, end: int) -> dict:
 def market_footprint(symbol: str, timeframe: str = "M15", start: int = 0, end: int = 0):
     """Footprint data for the candles from `start` to `end` (epoch seconds; end = the last candle's close time):
     small slices of volume with their price range and buy / sell split. The chart bins them into price rows.
-    Crypto: real taker volume from Binance 1-second / 1-minute klines. Forex and gold: MT5 ticks (estimated)."""
+    Crypto: real taker volume from Binance 1-second / 1-minute klines. Gold: Binance PAXG (gold-backed token) as a
+    proxy, MT5 ticks if that fails. Forex: MT5 ticks (estimated)."""
     if timeframe not in TIMEFRAME_SECONDS:
         raise HTTPException(400, f"Unknown timeframe {timeframe}")
     step = TIMEFRAME_SECONDS[timeframe]
@@ -762,7 +763,17 @@ def market_footprint(symbol: str, timeframe: str = "M15", start: int = 0, end: i
     try:
         if pair:
             return binance.footprint(pair, timeframe, int(start), int(end))
-        return _tick_footprint(symbol, timeframe, int(start), int(end))
+        if gold_pair(symbol):
+            try:
+                d = binance.footprint(gold_pair(symbol), timeframe, int(start), int(end))
+                if d["t"]:
+                    return d
+            except Exception as e:
+                logging.getLogger("api").info("footprint PAXG: %s", e)
+        d = _tick_footprint(symbol, timeframe, int(start), int(end))
+        if not d.get("source"):
+            logging.getLogger("api").info("footprint %s %s: %s", symbol, timeframe, d.get("error"))
+        return d
     except Exception as e:
         logging.getLogger("api").info("footprint %s: %s", symbol, e)
         return {"source": None, "error": str(e)}

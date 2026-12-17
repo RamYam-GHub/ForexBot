@@ -187,7 +187,7 @@
     }
     return rows;
   }
-  const fq = x => x >= 1e4 ? fmtVol(x) : x >= 100 ? String(Math.round(x)) : x >= 10 ? x.toFixed(1).replace(/\.0$/, "") : x >= 1 ? x.toFixed(1).replace(/\.0$/, "") : x > 0 ? x.toFixed(2) : "0";
+  const fq = x => x >= 1e4 ? fmtVol(x) : x >= 100 ? String(Math.round(x)) : x >= 10 ? x.toFixed(1).replace(/\.0$/, "") : x >= 1 ? x.toFixed(1).replace(/\.0$/, "") : x >= .01 ? x.toFixed(2) : x > 0 ? "<0.01" : "0";
   let fpHits = [];
 
   // buy and sell volume per price row over candles s..e, each candle's volume spread over its high-low range
@@ -804,7 +804,7 @@
       if (!foot) ctx.fillText(`Footprint: zoom in to about ${Math.floor(g.x1 / FP_MIN_BW)} candles or fewer (mouse wheel)`, 4, 4);
       else {
         wantFoot(B.t[view.s], B.t[e - 1] + TF_SEC[tf]);
-        ctx.fillText(FP.data ? `Footprint · ${FP.data.source}: ${FP.data.detail} · sell × buy${FP.data.real ? "" : " (estimated)"}`
+        ctx.fillText(FP.data ? `Footprint · ${FP.data.source}: ${FP.data.detail} · sell × buy${FP.data.proxy ? " (proxy for gold)" : FP.data.real ? "" : " (estimated)"}`
                              : FP.err ? `Footprint unavailable: ${FP.err}` : "Footprint · loading…", 4, 4);
       }
     }

@@ -36,6 +36,13 @@ def binance_pair(symbol: str) -> str | None:
     return None
 
 
+def gold_pair(symbol: str) -> str | None:
+    """XAUUSD, XAUUSDm, GOLD ... -> PAXGUSDT: Binance's gold-backed token (1 PAXG = 1 troy ounce), a free source of
+    real buy / sell trades for gold. A different, much thinner market than spot gold, so it is a proxy only."""
+    u = "".join(ch for ch in symbol.upper() if ch.isalpha())
+    return "PAXGUSDT" if u.startswith("XAUUSD") or u.startswith("GOLD") else None
+
+
 def book_step(lo: float, hi: float, target: int = 120) -> float:
     """A round price step that splits lo..hi into at most about `target` rows."""
     span = max(hi - lo, 1e-9)
@@ -125,8 +132,10 @@ class Binance:
             if len(self._cache) > 600:
                 for key in sorted(self._cache, key=lambda k: self._cache[k][0])[:200]:
                     self._cache.pop(key, None)
-        return {"source": f"Binance {pair}", "real": True, "unit": pair[:-4],
-                "detail": f"{interval} klines, taker buy / sell volume", "t": t, "h": h, "l": l, "c": c,
+        proxy = pair == "PAXGUSDT"
+        return {"source": f"Binance {pair}", "real": True, "proxy": proxy, "unit": pair[:-4],
+                "detail": (f"gold-backed token, {interval} klines, taker buy / sell volume, moved onto your broker's price"
+                           if proxy else f"{interval} klines, taker buy / sell volume"), "t": t, "h": h, "l": l, "c": c,
                 "buy": buy, "sell": sell}
 
     def flow(self, pair: str, timeframe: str, bars: int) -> dict:
