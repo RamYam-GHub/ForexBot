@@ -29,6 +29,15 @@
   .chip input { margin:0; width:14px; height:14px; }
   .chip i { width:10px; height:10px; border-radius:2px; display:inline-block; }
   .chip:has(input:not(:checked)) { opacity:.55; }
+  .lq-set { position:relative; z-index:30; display:inline-flex; align-items:center; min-height:28px; padding:0 10px;
+            border:1px solid var(--btn-border); border-radius:14px; font-size:12px; cursor:pointer; background:#fff; }
+  .lq-set summary { cursor:pointer; list-style:none; }
+  .lq-set summary::-webkit-details-marker { display:none; }
+  .lq-pop { position:absolute; top:calc(100% + 4px); left:0; min-width:330px; background:#fff; border:1px solid var(--btn-border);
+            border-radius:8px; padding:8px 10px; box-shadow:0 6px 18px rgba(0,0,0,.14); cursor:default; }
+  .lq-pop label { display:flex; flex-direction:row !important; justify-content:space-between; align-items:center; gap:10px; margin:3px 0;
+                  font-weight:400; text-align:left; }
+  .lq-pop input { width:5em !important; min-height:0; height:24px; padding:0 6px; text-align:right; }
   .mk-wrap { position:relative; border:1px solid var(--line); border-radius:var(--radius); overflow:hidden; background:#fff; }
   #mk { display:block; width:100%; height:560px; cursor:crosshair; touch-action:none; }
   #nav { display:block; width:100%; height:64px; cursor:pointer; border-top:1px solid var(--line); touch-action:none; }
@@ -177,6 +186,6 @@
 <script src="/static/common.js?v=18"></script>
 <script src="/static/datatable.js?v=16"></script>
 <script src="/static/symbols.js?v=14"></script>
-<script src="/static/chart.js?v=13"></script>
+<script src="/static/chart.js?v=16"></script>
 </body>
 </html>

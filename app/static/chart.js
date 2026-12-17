@@ -31,6 +31,18 @@
   let nbars = [300, 1000, 2000, 5000].includes(+get("nbars")) ? +get("nbars") : 1000;
   const on = Object.fromEntries(LAYERS.map(([k]) => [k, OFF_BY_DEFAULT.has(k) ? get("layer." + k) === "1" : get("layer." + k) !== "0"]));
   let sweepMode = SWEEP_MODES[get("sweepMode")] ? get("sweepMode") : "both";
+  // liquidity tool settings: [key, label, default, min, max, help]
+  const LQ_SET = [["pool", "Pools: swing length", 3, 1, 50, "candles each side of a swing that seeds a pool"],
+    ["poolHits", "Pools: touches needed", 2, 2, 10, "wick contacts before a wick area counts as a pool"],
+    ["poolGap", "Pools: candles between touches", 3, 1, 50, "touches closer together than this count once"],
+    ["swing", "Swings: swing length", 14, 2, 100, "candles each side of a liquidity swing"],
+    ["ldp", "Delta profile: swing length", 10, 2, 100, "candles each side of a swing that seeds a BSL / SSL zone"],
+    ["ldpCap", "Delta profile: zone capacity", 5, 1, 50, "average candles of volume a zone absorbs before health reaches 0%"],
+    ["sweep", "Sweeps: swing length", 5, 1, 50, "candles each side of the swing a sweep takes out"],
+    ["sweepBars", "Sweeps: max candles", 50, 5, 500, "how long a breakout waits for its retest, and how far a sweep box extends"]];
+  const LQ = Object.fromEntries(LQ_SET.map(([k, , d]) => [k, d]));
+  try { const sv = JSON.parse(get("lq") || "{}");
+    LQ_SET.forEach(([k, , , lo, hi]) => { const x = Math.round(+sv[k]); if (x >= lo && x <= hi) LQ[k] = x; }); } catch { }
 
   // strategy applied to the chart: its lines (EMA, SMA, levels, ...) and BUY / SELL signals with SL / TP
   const OV_COLS = ["#1f4fd8", "#d4a017", "#8250df", "#0a7f8c", "#bf3989", "#57606a", "#fb8500"];
@@ -56,7 +68,7 @@
   }), (() => { const sel = el("select", { title: "Which liquidity sweeps to mark", "aria-label": "Liquidity sweep type",
       onchange: e => { sweepMode = e.target.value; put("sweepMode", sweepMode); lastEvSig = ""; draw(); renderEvents(); } },
       ...Object.entries(SWEEP_MODES).map(([k, t]) => el("option", { value: k }, "Sweeps: " + t)));
-    sel.value = sweepMode; return el("label", { class: "chip" }, sel); })());
+    sel.value = sweepMode; return el("label", { class: "chip" }, sel); })(), lqPanel());
   $("#nbars").onchange = e => { nbars = +e.target.value; put("nbars", nbars); load(true); };
   $("#strat").onchange = e => { strat = e.target.value; put("strategy", strat); SD = null; sKey = ""; sErr = "";
     history.replaceState(null, "", url()); loadStrategy(); };
@@ -222,6 +234,26 @@
     return { lo, hi, step, rows, buy, sell, maxAbs, totBuy, totSell };
   }
 
+  function lqPanel() {
+    const save = () => { put("lq", JSON.stringify(LQ)); lastEvSig = ""; draw(); renderEvents(); };
+    const inputs = LQ_SET.map(([k, label, d, lo, hi, help]) => {
+      const inp = el("input", { type: "number", min: lo, max: hi, step: 1, value: LQ[k], title: `${help} (${lo}–${hi}, default ${d})`,
+        "aria-label": label,
+        onchange: e => { const x = Math.round(+e.target.value);
+          LQ[k] = x >= lo && x <= hi ? x : d; e.target.value = LQ[k]; save(); } });
+      return el("label", { title: `${help} (default ${d})` }, label, inp);
+    });
+    const reset = el("button", { type: "button", class: "btn", style: "margin-top:6px",
+      onclick: () => { LQ_SET.forEach(([k, , d], j) => { LQ[k] = d; inputs[j].querySelector("input").value = d; }); save(); } }, "Reset to defaults");
+    const box = el("details", { class: "lq-set" },
+      el("summary", { title: "Lengths and thresholds of the liquidity tools" }, "⚙ Liquidity settings"),
+      el("div", { class: "lq-pop" },
+        ...inputs, reset, el("div", { class: "muted", style: "margin-top:6px;font-size:11px" },
+          "Swing length = candles on each side of the high / low. Bigger = fewer, longer-term levels; a swing is only confirmed that many candles later.")));
+    document.addEventListener("click", e => { if (box.open && !box.contains(e.target)) box.open = false; });
+    return box;
+  }
+
   // ------------------------------------------------------------------ liquidity suite (LuxAlgo-style tools, written from their public descriptions)
   // Liquidity pools: wick areas price keeps coming back to. Liquidity swings: swing areas with visit count + volume.
   // Liquidity voids: price jumps left by runs of strong one-way candles. Liquidity delta profile: buy-side / sell-side
@@ -245,7 +277,7 @@
     const n = len();
     if (!n || !A || !LIQ_NEW.some(k => on[k])) return null;
     const fk = FLOW?.real ? `${FLOW.t.length}|${FLOW.t[FLOW.t.length - 1]}|${FLOW.buy[FLOW.buy.length - 1]}` : "est";
-    const key = `${sym}|${tf}|${n}|${B.t[0]}|${B.t[n - 1]}|${B.h[n - 1]}|${B.l[n - 1]}|${B.c[n - 1]}|${B.v[n - 1]}|${fk}|${sweepMode}`;
+    const key = `${sym}|${tf}|${n}|${B.t[0]}|${B.t[n - 1]}|${B.h[n - 1]}|${B.l[n - 1]}|${B.c[n - 1]}|${B.v[n - 1]}|${fk}|${sweepMode}|${Object.values(LQ).join(",")}`;
     if (key === lsKey) return LS;
     const { o, h, l, c, v } = B, avgR = A.avgR, avgV = A.avgV;
     const R = i => avgR[i] || (h[i] - l[i]) || D?.pip || 1, V = i => avgV[i] || v[i] || 1;
@@ -253,7 +285,7 @@
     const events = [];
 
     // pools: wick area of a 3-candle swing; a contact = a later wick back into it that doesn't close beyond (3+ candles apart)
-    const pools = [], p3 = pivots(3);
+    const pools = [], p3 = pivots(LQ.pool);
     for (const [side, list] of [["high", p3.hi], ["low", p3.lo]]) for (const i of list) {
       const hiS = side === "high";
       let zt = hiS ? h[i] : bot(i), zb = hiS ? top(i) : l[i];
@@ -264,13 +296,13 @@
       let last = i;
       for (let j = i + 1; j < n; j++) {
         if (hiS ? c[j] > zt : c[j] < zb) { p.end = j; break; }
-        if ((hiS ? h[j] >= zb : l[j] <= zt) && j - last >= 3) { p.contacts.push(j); p.vol += v[j]; last = j; }
+        if ((hiS ? h[j] >= zb : l[j] <= zt) && j - last >= LQ.poolGap) { p.contacts.push(j); p.vol += v[j]; last = j; }
       }
-      if (p.contacts.length >= 2) pools.push(p);
+      if (p.contacts.length >= LQ.poolHits) pools.push(p);
     }
 
     // swings: 14-candle swing, area = the wick (high to body top / body bottom to low); visits + volume until a close beyond
-    const swings = [], p14 = pivots(14);
+    const swings = [], p14 = pivots(LQ.swing);
     for (const [side, list] of [["high", p14.hi], ["low", p14.lo]]) for (const i of list) {
       const hiS = side === "high", zt = hiS ? h[i] : bot(i), zb = hiS ? top(i) : l[i];
       const s = { side, top: zt, bot: zb, level: hiS ? h[i] : l[i], start: i, end: null, count: 0, vol: 0 };
@@ -302,7 +334,7 @@
     }
 
     // delta profile: 10-candle swing zones split into 4 slices (slice 0 = the outer edge), buy / sell volume by overlap
-    const ldp = [], p10 = pivots(10), CAP = 5;
+    const ldp = [], p10 = pivots(LQ.ldp), CAP = LQ.ldpCap;
     const fl = i => flowAt(i) || { buy: v[i] / 2, sell: v[i] / 2 };
     const avgFlow = i => { let t = 0, k = 0; for (let j = Math.max(0, i - W_AVG); j <= i; j++) { const f = fl(j); t += f.buy + f.sell; k++; } return t / k || 1; };
     for (const [side, list] of [["high", p10.hi], ["low", p10.lo]]) for (const i of list) {
@@ -328,7 +360,7 @@
             if (j > i) z.used += (f.buy + f.sell) * ov;
           }
         }
-        if (j <= i + 10) continue;                              // the zone only exists once its swing is confirmed
+        if (j <= i + LQ.ldp) continue;                              // the zone only exists once its swing is confirmed
         const f = fl(j), dl = f.buy - f.sell;
         const pierced = bsl ? H > zt : L < zb, closedIn = bsl ? c[j] <= zt : c[j] >= zb;
         if (pierced && closedIn) {
@@ -352,11 +384,11 @@
 
     // sweeps: 5-candle swings. Wick: the next candle beyond the level closes back inside. Retest: a close beyond it,
     // then within 50 candles a wick back through that closes on the breakout side again.
-    const sweeps = [], p5 = pivots(5);
+    const sweeps = [], p5 = pivots(LQ.sweep);
     for (const [side, list] of [["high", p5.hi], ["low", p5.lo]]) for (const i of list) {
       const hiS = side === "high", L = hiS ? h[i] : l[i];
       let broke = null;
-      for (let j = i + 6; j < n; j++) {
+      for (let j = i + LQ.sweep + 1; j < n; j++) {
         if (broke == null) {
           if (!(hiS ? h[j] > L : l[j] < L)) continue;
           if (hiS ? c[j] < L : c[j] > L) {
@@ -368,15 +400,15 @@
         }
         if (hiS ? c[j] < L : c[j] > L) break;                   // fell back through: the breakout failed
         if (hiS ? l[j] < L : h[j] > L) { sweeps.push({ side, kind: "retest", level: L, start: i, i: j, tip: hiS ? l[j] : h[j], bull: hiS, broke }); break; }
-        if (j - broke >= 50) break;
+        if (j - broke >= LQ.sweepBars) break;
       }
     }
     sweeps.forEach(s => {                                     // the sweep box lasts until a close beyond the wick tip, or 50 candles
       s.end = null;
-      for (let j = s.i + 1; j < n && j <= s.i + 50; j++) {
+      for (let j = s.i + 1; j < n && j <= s.i + LQ.sweepBars; j++) {
         if (s.bull ? c[j] < Math.min(s.tip, s.level) : c[j] > Math.max(s.tip, s.level)) { s.end = j; break; }
       }
-      if (s.end == null && s.i + 50 < n) s.end = s.i + 50;
+      if (s.end == null && s.i + LQ.sweepBars < n) s.end = s.i + LQ.sweepBars;
       events.push({ i: s.i, type: "lsweep", side: s.bull ? "buy" : "sell", price: s.level,
         text: s.kind === "wick" ? `wick ran the swing ${s.side} ${fmt(s.level)} to ${fmt(s.tip)} and closed back ${s.side === "high" ? "below" : "above"}`
                                 : `broke the swing ${s.side} ${fmt(s.level)}, then retested it (wick to ${fmt(s.tip)}) and closed ${s.side === "high" ? "above" : "below"} again` });
