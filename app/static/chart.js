@@ -12,7 +12,7 @@
                   ["abs", "Absorption", C.abs], ["exh", "Exhaustion", C.exh],
                   ["walls", "Liquidity walls", C.ask], ["prof", "Volume profile", "#6e7781"], ["book", "Order book", C.bid],
                   ["delta", "Delta (buy / sell)", "#8250df"], ["foot", "Footprint (zoom in)", "#0a7f8c"]];
-  const AX = 74, TOP = 22, VOL_H = 78, TIME_H = 22, GAP = 6, MIN_N = 4, FP_MIN_BW = 54, POLL_MS = 2000, IND_H = 64;
+  const AX = 74, TOP = 22, VOL_H = 78, TIME_H = 22, GAP = 6, MIN_N = 4, FP_MIN_BW = 54, CVD_H = 130, POLL_MS = 2000, IND_H = 64;
   const NEWS_COL = { High: "#cf222e", Medium: "#bf8700", Low: "#0969da", Holiday: "#8c959f" };
   const NEWS_RANK = { High: 3, Medium: 2, Low: 1, Holiday: 0 };
   const TF_SEC = { M1: 60, M5: 300, M15: 900, M30: 1800, H1: 3600, H4: 14400, D1: 86400 };
@@ -638,9 +638,11 @@
     const DW = on.delta ? Math.round(Math.min(140, Math.max(90, W * 0.11))) : 0;
     const x1 = Math.max(100, W - AX - PW - BW - DW);
     const ind = indPanels(), k = ind.length + (cvdOn() ? 1 : 0);   // strategy indicator panels (score, ADX, RSI ...) + CVD
-    const mainB = H - TIME_H - VOL_H - GAP - k * (IND_H + GAP);
-    const panels = (cvdOn() ? [...ind, CVD_PANEL] : ind).map((name, j) => ({ name, top: mainB + GAP + j * (IND_H + GAP), bot: mainB + GAP + j * (IND_H + GAP) + IND_H }));
-    const volT = mainB + GAP + k * (IND_H + GAP);
+    const mainB = H - TIME_H - VOL_H - GAP - panelsH();
+    let top = mainB + GAP;
+    const panels = (cvdOn() ? [...ind, CVD_PANEL] : ind).map(name => {
+      const h = name === CVD_PANEL ? CVD_H : IND_H, P = { name, top, bot: top + h }; top += h + GAP; return P; });
+    const volT = mainB + GAP + panelsH();
     return { W, H, PW, BW, DW, x1, axX: x1, profX: x1 + AX, bookX: x1 + AX + PW, deltaX: x1 + AX + PW + BW, mainT: TOP, mainB, panels, volT, volB: volT + VOL_H };
   }
   function clampView() {
@@ -651,16 +653,16 @@
   const setPinned = () => { pinned = view.s + view.n >= len(); };
   const indPanels = () => Object.keys(SD?.panels || {});
   const CVD_PANEL = "\u0000cvd", cvdOn = () => ind.cvd;
-  const panelCount = () => indPanels().length + (cvdOn() ? 1 : 0);
+  const panelsH = () => indPanels().length * (IND_H + GAP) + (cvdOn() ? CVD_H + GAP : 0);
   function sizeCanvas() {                                     // taller chart when the strategy has indicator panels
     let base = 560;
     const fsEl = document.fullscreenElement || document.querySelector("#sec-chart.mk-max");
     if (fsEl) {                                                // full screen: fill the screen below the toolbar
       const z = parseFloat(document.documentElement.style.zoom) || 1;
       const top = (cv.getBoundingClientRect().top - fsEl.getBoundingClientRect().top) / (z === 1 ? 1 : z) + fsEl.scrollTop;
-      base = Math.max(420, window.innerHeight / z - top - nav.clientHeight - 40 - panelCount() * (IND_H + GAP));
+      base = Math.max(420, window.innerHeight / z - top - nav.clientHeight - 40 - panelsH());
     }
-    const h = base + panelCount() * (IND_H + GAP) + "px";
+    const h = base + panelsH() + "px";
     if (cv.style.height !== h) cv.style.height = h;
   }
   function scaleY(g) {
@@ -962,37 +964,85 @@
       panelAxis.push([P, hi, lo]);
     });
 
+    // CVD panel: dark card, glowing line over a fading area fill, hover dot with a value card
     function drawCvd(P) {
-      const cv = cvdVals(view.s, e);
-      ctx.fillStyle = "#fbfcfd"; ctx.fillRect(0, P.top, g.x1, IND_H);
-      ctx.strokeStyle = C.line; line(ctx, 0, P.top - GAP / 2 + .5, g.x1, P.top - GAP / 2 + .5);
-      ctx.fillStyle = C.axis; ctx.textAlign = "left"; ctx.textBaseline = "top";
-      if (!cv) { ctx.fillText("CVD · no buy/sell volume for these candles", 4, P.top + 2); return; }
+      const cv = cvdVals(view.s, e), H = P.bot - P.top, MINT = "#3fe0b0", font = getComputedStyle(document.body).fontFamily;
+      const bg = ctx.createLinearGradient(0, P.top, 0, P.bot);
+      bg.addColorStop(0, "#12323a"); bg.addColorStop(1, "#0a1b1f");
+      ctx.fillStyle = bg; ctx.beginPath(); ctx.roundRect(1, P.top, g.x1 - 2, H, 8); ctx.fill();
+      ctx.textBaseline = "top"; ctx.textAlign = "left";
+      if (!cv) { ctx.fillStyle = "rgba(255,255,255,.6)"; ctx.font = "11px " + font;
+                 ctx.fillText("CVD · no buy/sell volume for these candles", 12, P.top + 8); return; }
       let lo = 0, hi = 0, last = null;
       for (let i = view.s; i < e; i++) if (cv[i] != null) { lo = Math.min(lo, cv[i]); hi = Math.max(hi, cv[i]); last = cv[i]; }
       if (!(hi > lo)) hi = lo + 1;
-      const pad = (hi - lo) * .08; lo -= pad; hi += pad;
-      const PY = v => P.bot - (v - lo) / (hi - lo) * (P.bot - P.top - 4) - 2, y0 = Math.round(PY(0)) + .5;
-      ctx.save(); ctx.beginPath(); ctx.rect(0, P.top, g.x1, IND_H); ctx.clip();
-      // light fill: green above zero, red below
-      ctx.globalAlpha = .12;
-      for (let i = view.s; i < e; i++) if (cv[i] != null) {
-        ctx.fillStyle = cv[i] >= 0 ? "#1a7f37" : "#cf222e";
-        const y = PY(cv[i]); ctx.fillRect(X(i) - cw / 2, Math.min(y, y0), cw, Math.abs(y - y0));
+      const pT = P.top + 30, pB = P.bot - 10;                  // plot area under the title row
+      const pad = (hi - lo) * .06; lo -= pad; hi += pad;
+      const PY = v => pB - (v - lo) / (hi - lo) * (pB - pT);
+      const sv = v => (v < 0 ? "−" : v > 0 ? "+" : "") + fmtVol(Math.abs(v));
+      ctx.save(); ctx.beginPath(); ctx.roundRect(1, P.top, g.x1 - 2, H, 8); ctx.clip();
+      // faint grid: 4 value lines labelled on the left, time lines from the main chart
+      ctx.strokeStyle = "rgba(255,255,255,.06)"; ctx.lineWidth = 1;
+      tIdx.forEach(i => { const x = Math.round(X(i)) + .5; line(ctx, x, pT, x, pB); });
+      ctx.font = "10px " + font; ctx.textBaseline = "middle"; ctx.fillStyle = "rgba(255,255,255,.45)";
+      const gs = niceStep(hi - lo, 4);
+      for (let v = Math.ceil(lo / gs) * gs; v <= hi; v += gs) {
+        const y = Math.round(PY(v)) + .5;
+        ctx.strokeStyle = v === 0 ? "rgba(255,255,255,.22)" : "rgba(255,255,255,.06)";
+        ctx.setLineDash(v === 0 ? [4, 4] : []); line(ctx, 44, y, g.x1, y); ctx.setLineDash([]);
+        ctx.fillText(Math.abs(v) < gs / 2 ? "0" : sv(v), 10, y);
       }
-      ctx.globalAlpha = 1;
-      ctx.setLineDash([3, 3]); ctx.strokeStyle = "#8c959f"; line(ctx, 0, y0, g.x1, y0); ctx.setLineDash([]);
-      ctx.strokeStyle = IND_COL.cvd; ctx.lineWidth = 1.8; ctx.beginPath();
-      let pen = false;
+      // segments between restarts: area fill fading to the bottom, then the glowing line
+      const segs = []; let cur = null;
       for (let i = view.s; i < e; i++) {
-        if (cv[i] == null || cvdRestart(i)) { pen = false; if (cv[i] == null) continue; }
-        pen ? ctx.lineTo(X(i), PY(cv[i])) : ctx.moveTo(X(i), PY(cv[i])); pen = true;
+        if (cv[i] == null || cvdRestart(i)) cur = null;
+        if (cv[i] == null) continue;
+        if (!cur) segs.push(cur = []);
+        cur.push([X(i), PY(cv[i])]);
       }
-      ctx.stroke(); ctx.lineWidth = 1; ctx.restore();
-      ctx.fillStyle = C.axis; ctx.textAlign = "left"; ctx.textBaseline = "top";
+      const area = ctx.createLinearGradient(0, pT, 0, pB);
+      area.addColorStop(0, "rgba(63,224,176,.32)"); area.addColorStop(1, "rgba(63,224,176,0)");
+      segs.forEach(sg => {
+        ctx.beginPath(); sg.forEach(([x, y], k) => k ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+        ctx.lineTo(sg[sg.length - 1][0], P.bot); ctx.lineTo(sg[0][0], P.bot); ctx.closePath();
+        ctx.fillStyle = area; ctx.fill();
+      });
+      ctx.strokeStyle = MINT; ctx.lineWidth = 2; ctx.lineJoin = "round";
+      ctx.shadowColor = "rgba(63,224,176,.8)"; ctx.shadowBlur = 8;
+      segs.forEach(sg => { ctx.beginPath(); sg.forEach(([x, y], k) => k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke(); });
+      ctx.shadowBlur = 0; ctx.lineWidth = 1;
+      // hover: glowing dot on the line, dashed guide to the left, value card
+      const hv = mouse && !drag && mouse.x < g.x1 && mouse.y < g.volB
+        ? Math.max(view.s, Math.min(e - 1, view.s + Math.floor(mouse.x / bw))) : null;
+      if (hv != null && cv[hv] != null) {
+        const x = X(hv), y = PY(cv[hv]);
+        ctx.setLineDash([3, 4]); ctx.strokeStyle = "rgba(255,255,255,.35)"; line(ctx, 44, Math.round(y) + .5, x, Math.round(y) + .5); ctx.setLineDash([]);
+        ctx.fillStyle = "rgba(63,224,176,.25)"; ctx.beginPath(); ctx.arc(x, y, 9, 0, Math.PI * 2); ctx.fill();
+        ctx.shadowColor = MINT; ctx.shadowBlur = 12; ctx.fillStyle = "#eafff8";
+        ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0;
+        const t1 = "CVD " + sv(cv[hv]), t2 = fmtTime(B.t[hv], true);
+        ctx.font = "bold 12px " + font; const w1 = ctx.measureText(t1).width;
+        ctx.font = "10px " + font; const w2 = ctx.measureText(t2).width;
+        const cw_ = Math.max(w1, w2) + 20, ch = 38;
+        let bx = x + 14, by = Math.max(P.top + 4, Math.min(y - ch - 6, P.bot - ch - 4));
+        if (bx + cw_ > g.x1 - 4) bx = x - 14 - cw_;
+        ctx.fillStyle = "rgba(14,44,48,.94)"; ctx.strokeStyle = "rgba(63,224,176,.55)";
+        ctx.beginPath(); ctx.roundRect(bx, by, cw_, ch, 6); ctx.fill(); ctx.stroke();
+        ctx.textAlign = "left"; ctx.textBaseline = "top";
+        ctx.font = "bold 12px " + font; ctx.fillStyle = "#ffffff"; ctx.fillText(t1, bx + 10, by + 6);
+        ctx.font = "10px " + font; ctx.fillStyle = "rgba(255,255,255,.55)"; ctx.fillText(t2, bx + 10, by + 22);
+      }
+      ctx.restore();
+      // title row: name, current value, then what it is
+      ctx.textAlign = "left"; ctx.textBaseline = "middle";
+      ctx.font = "600 12px " + font; ctx.fillStyle = "rgba(255,255,255,.85)"; ctx.fillText("CVD", 12, P.top + 15);
+      ctx.font = "bold 15px " + font; ctx.fillStyle = "#ffffff";
+      const vt = last != null ? sv(last) : "–"; ctx.fillText(vt, 44, P.top + 15);
+      const vw = ctx.measureText(vt).width;
       const rs = { day: "restarts 00:00 UTC", week: "restarts Monday 00:00 UTC", view: "from the left edge" }[ind.cvdReset];
-      ctx.fillText(`CVD ${last != null ? (last >= 0 ? "+" : "−") + fmtVol(Math.abs(last)) : ""}  · ${rs} · ${FLOW?.real ? "Binance taker volume" : "estimated from tick volume"}`, 4, P.top + 2);
-      panelAxis.push([P, hi, lo, true]);
+      ctx.font = "10px " + font; ctx.fillStyle = "rgba(255,255,255,.5)";
+      ctx.fillText(`${rs} · ${FLOW?.real ? "Binance taker volume" : "estimated from tick volume"}`, 44 + vw + 10, P.top + 15);
+      ctx.font = "11px " + font;
     }
 
     // volume panel
