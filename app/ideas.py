@@ -87,6 +87,24 @@ BY_STRATEGY = {
          "why": "Fewer, cleaner crosses: the best D1 setting on both symbols (gold PF 1.97, EURUSD PF 1.52).",
          "source": "backtest", "refs": ["own"], "change": {"params": {"fast": 12, "slow": 26}}},
     ],
+    "bb_breakout": [
+        {"id": "bbb_to_h4", "title": "Move to H4",
+         "why": "The best timeframe in our backtests with the defaults: gold PF 1.44 (204 trades since 2007), EURUSD PF 1.32. "
+                "Below H4 it is about break-even on gold and loses on EURUSD.",
+         "source": "backtest", "refs": ["own"], "change": {"timeframe": "H4"}},
+        {"id": "bbb_wide_trend", "title": "2.5 standard deviation bands with the 200 EMA trend filter",
+         "why": "Across all timeframes both cut false breakouts: average PF 1.14 with 2.5 bands vs 1.07 with 2.0, and 1.12 "
+                "with the trend filter vs 1.08 without.",
+         "source": "backtest", "refs": ["own"], "change": {"params": {"std": 2.5, "trend_ema": 200}}},
+        {"id": "bbb_squeeze", "title": "Require a Squeeze before the breakout",
+         "why": "Bollinger's volatility-breakout rule: breakouts after the narrowest bands in months are the ones that "
+                "run. Average PF 1.13 with the Squeeze vs 1.08 without.",
+         "source": "backtest", "refs": ["own"], "change": {"params": {"squeeze_pct": 20, "squeeze_within": 10}}},
+        {"id": "bbb_volume", "title": "Confirm the breakout with volume (vol_mult 1.5)",
+         "why": "Bollinger recommends a volume confirmation against head-fakes. Not tested here (MT5 tick volume only): "
+                "backtest it on your bot before using it.",
+         "source": "research", "refs": [], "change": {"params": {"vol_mult": 1.5}}},
+    ],
 }
 
 # Research notes recorded in the recommendations log (source = research). Add new entries when

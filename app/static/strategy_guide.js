@@ -445,7 +445,8 @@
       const RATING = { good: ["Good", "g-r-good"], ok: ["OK", "g-r-ok"], weak: ["Weak", "g-r-weak"], avoid: ["Avoid", "g-r-avoid"] };
       const badge = r => { const [t, c] = RATING[r] || ["–", ""]; return el("span", { class: "g-rate " + c }, t); };
       const params = o => o ? Object.entries(o).map(([k, v]) => `${k}=${v}`).join(", ") : "defaults";
-      const stops = a => a.own_stops ? "strategy levels" :
+      const stops = a => a.own_stops ? "strategy levels" : a.atr_stops ? `SL ${a.atr_stops.sl_atr}× ATR · TP 1:${a.atr_stops.rr ?? "–"} · ` +
+        `BE +${a.atr_stops.breakeven_r ?? "–"}R · trail ${a.atr_stops.trail_atr ? a.atr_stops.trail_atr + "× ATR" : "off"}` :
         `SL ${a.sl_atr}× · TP ${a.tp_atr ?? "–"}× · trail ${a.trail_atr ? a.trail_atr + "×" : "off"}`;
       const out = [card(`${s.name}: what to change on each timeframe`,
         el("p", { class: "g-note" }, s.tf_advice_source || "Based on backtests."),
@@ -461,7 +462,8 @@
         ? `This strategy only runs on ${s.timeframes.join("/")}.` : "No recommendation for this timeframe yet.")));
       else {
         const pipsOf = m => m && atr ? Math.round(m * atr * 10) / 10 : null;
-        const sug = a.own_stops ? null : { sl: pipsOf(a.sl_atr), tp: pipsOf(a.tp_atr), trail: pipsOf(a.trail_atr), act: pipsOf(a.act_atr ?? a.trail_atr) };
+        const as = a.atr_stops;                // tips given as ATR stops: fill the ATR fields as they are
+        const sug = a.own_stops || as ? null : { sl: pipsOf(a.sl_atr), tp: pipsOf(a.tp_atr), trail: pipsOf(a.trail_atr), act: pipsOf(a.act_atr ?? a.trail_atr) };
         const apply = () => {
           const f = form.elements;
           f.params.value = JSON.stringify({ ...s.default_params, ...(a.params || {}) });
@@ -471,6 +473,11 @@
             f.trail_pips.value = sug.trail ?? "";
             if (sug.act) f.trail_activation_pips.value = sug.act;
             if (sug.trail) f.trail_step_pips.value = Math.max(0.1, Math.round(sug.trail / 10 * 10) / 10);
+          }
+          if (as) {
+            f.stop_mode.value = "atr";
+            for (const k of ["atr_period", "sl_atr", "rr", "trail_atr", "trail_start_r", "breakeven_r"])
+              if (f[k]) f[k].value = as[k] ?? (k === "atr_period" ? 14 : "");
           }
           if (a.close_on_opposite !== undefined) f.close_on_opposite.value = String(a.close_on_opposite);
           form.dispatchEvent(new Event("change"));
@@ -487,7 +494,16 @@
             { cells: ["Trailing pips", sug.trail ? `${sug.trail} (${a.trail_atr} × ATR)` : "off", String(d.trail_pips ?? "off")] },
             { cells: ["Close on opposite", a.close_on_opposite === undefined ? "either" : a.close_on_opposite ? "Yes" : "No",
                       d.close_on_opposite ? "Yes" : "No"] }]) : "",
-          !atr && !a.own_stops ? warn("Live candles unavailable, so pips can't be calculated from ATR right now.") : "",
+          as ? table(["Setting", "Suggested", "Your value"], [
+            { cells: ["Strategy params", params(a.params), JSON.stringify(d.params)] },
+            { cells: ["Stops in", "ATR", d.stop_mode === "atr" ? "ATR" : d.stop_mode === "money" ? "Dollars" : "Pips"] },
+            { cells: ["SL", `${as.sl_atr} × ATR(${as.atr_period || 14})`, d.stop_mode === "atr" ? `${d.sl_atr} × ATR` : "–"] },
+            { cells: ["TP", as.rr ? `1 : ${as.rr}` : "none", d.stop_mode === "atr" ? (d.rr ? `1 : ${d.rr}` : "none") : "–"] },
+            { cells: ["Break-even", as.breakeven_r ? `+${as.breakeven_r}R` : "off", d.breakeven_r ? `+${d.breakeven_r}R` : "off"] },
+            { cells: ["Trailing", as.trail_atr ? `${as.trail_atr} × ATR from +${as.trail_start_r}R` : "off",
+                      d.stop_mode === "atr" && d.trail_atr ? `${d.trail_atr} × ATR from +${d.trail_start_r}R` : "off"] },
+            { cells: ["Close on opposite", a.close_on_opposite ? "Yes" : "No", d.close_on_opposite ? "Yes" : "No"] }]) : "",
+          !atr && !a.own_stops && !as ? warn("Live candles unavailable, so pips can't be calculated from ATR right now.") : "",
           el("div", { class: "row" }, el("button", { type: "button", class: "primary", onclick: apply },
             "Apply to the form"), el("span", { class: "g-note" }, "Fills params, SL/TP/trailing and Close on opposite. Nothing is saved until you press Save bot."))));
       }

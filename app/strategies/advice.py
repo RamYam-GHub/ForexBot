@@ -124,4 +124,58 @@ ADVICE = {
             "It works far better on XAUUSD than on EURUSD below H4. Use EURUSD only on H4/D1.",
         ],
     },
+    "bb_breakout": {
+        "source": ("From backtests on Vantage MT5 history run on 19 Dec 2026: XAUUSD and EURUSD, spread 28 / 1 pips, "
+                   "0.01 lot, close-on-opposite = Yes. Tested bands 20 / 2.0 and 20 / 2.5, Squeeze filter on (lowest 20 % "
+                   "of 120 candles) / off, 200 EMA trend filter on / off, and ATR stops: SL 1.5 × ATR with TP 2R or 3R plus "
+                   "break-even at +1R and a 1 × ATR trailing stop from +1.5R, or SL 2 × ATR / TP 3R without trailing. "
+                   "History: M1 ≈ 3 months, M5 ≈ 1.4 years, M15 ≈ 4 years, M30 ≈ 8 years, H1–D1 back to 2007 on gold. "
+                   "Ratings: Good = profit factor ≥ 1.25 over a decent sample · OK = 1.1–1.25 · Weak = about break-even · "
+                   "Avoid = lost money. Past results do not guarantee future ones."),
+        "tf": {
+            "M1": {"rating": "avoid", "params": {"period": 20, "std": 2.5, "squeeze_pct": 20, "trend_ema": 200}, "atr_stops": {"sl_atr": 1.5, "rr": 3, "trail_atr": 1, "trail_start_r": 1.5, "breakeven_r": 1}, "close_on_opposite": True,
+                   "summary": "Loses: on M1 most band breaks are noise and the spread takes what is left.",
+                   "details": ["Defaults: XAUUSD PF 0.95 on 972 trades (3 months). EURUSD PF 0.35.",
+                               "No tested setting made a real profit. Use H4 or D1."],
+                   "evidence": "XAUUSD PF 0.92–1.06, EURUSD PF 0.35–0.58 across all 24 settings."},
+            "M5": {"rating": "weak", "params": {"period": 20, "std": 2.5, "squeeze_pct": 20, "trend_ema": 200}, "atr_stops": {"sl_atr": 1.5, "rr": 3, "trail_atr": 1, "trail_start_r": 1.5, "breakeven_r": 1}, "close_on_opposite": True,
+                   "summary": "Small edge on gold only, about break-even after costs. Not for EURUSD.",
+                   "details": ["Defaults: XAUUSD PF 1.08 on 1,086 trades (1.4 years), 42% wins.",
+                               "EURUSD lost on every setting (PF 0.54–0.78)."],
+                   "evidence": "XAUUSD PF 0.98–1.10; EURUSD PF < 0.8."},
+            "M15": {"rating": "ok", "params": {"period": 20, "std": 2.5, "squeeze_pct": 20, "trend_ema": 200}, "atr_stops": {"sl_atr": 1.5, "rr": 3, "trail_atr": 1, "trail_start_r": 1.5, "breakeven_r": 1}, "close_on_opposite": True,
+                    "summary": "Modest profit on gold with the defaults over 4 years. EURUSD loses.",
+                    "details": ["Defaults: XAUUSD PF 1.13 on 1,231 trades, 42% wins.",
+                                "Wider bands (2.5) and the trend filter both helped; without them PF 1.05."],
+                    "evidence": "XAUUSD PF 1.05–1.13 (4.2 years). EURUSD PF 0.72–0.85."},
+            "M30": {"rating": "weak", "params": {"period": 20, "std": 2.5, "squeeze_pct": 20, "trend_ema": 200}, "atr_stops": {"sl_atr": 1.5, "rr": 3, "trail_atr": 1, "trail_start_r": 1.5, "breakeven_r": 1}, "close_on_opposite": True,
+                    "summary": "About break-even over 8 years on gold; EURUSD loses.",
+                    "details": ["Defaults: XAUUSD PF 1.04 on 1,359 trades, with deep drawdowns.",
+                                "Best tested: PF 1.06. Move to H4."],
+                    "evidence": "XAUUSD PF 1.01–1.06. EURUSD PF 0.77–0.94."},
+            "H1": {"rating": "weak", "params": {"period": 20, "std": 2.5, "squeeze_pct": 20, "trend_ema": 200}, "atr_stops": {"sl_atr": 1.5, "rr": 3, "trail_atr": 1, "trail_start_r": 1.5, "breakeven_r": 1}, "close_on_opposite": True,
+                   "summary": "Break-even over 19 years on gold and 16 on EURUSD. Use H4 or D1.",
+                   "details": ["Defaults: XAUUSD PF 1.03 on 778 trades; EURUSD PF 0.99 on 1,566.",
+                               "Best tested on gold: PF 1.09 (no Squeeze filter, SL 2 × ATR, no trailing)."],
+                   "evidence": "XAUUSD PF 0.98–1.09; EURUSD PF 0.91–1.02."},
+            "H4": {"rating": "good", "params": {"period": 20, "std": 2.5, "squeeze_pct": 20, "trend_ema": 200}, "atr_stops": {"sl_atr": 1.5, "rr": 3, "trail_atr": 1, "trail_start_r": 1.5, "breakeven_r": 1}, "close_on_opposite": True,
+                   "summary": "Works on both symbols: the Squeeze breakouts have room to run and the trailing stop keeps the gains.",
+                   "details": ["Defaults: XAUUSD PF 1.44 on 204 trades since 2007, 47% wins.",
+                               "EURUSD PF 1.32 on 583 trades, 49% wins.",
+                               "Bands at 2.5 and the 200 EMA filter each added profit; 2.0 bands without filters: PF 1.05–1.11."],
+                   "evidence": "XAUUSD PF 1.05–1.49, EURUSD PF 1.11–1.32 across settings; best with 2.5 bands + 200 EMA."},
+            "D1": {"rating": "good", "params": {"period": 20, "std": 2.5, "squeeze_pct": 20, "trend_ema": 200}, "atr_stops": {"sl_atr": 1.5, "rr": 3, "trail_atr": 1, "trail_start_r": 1.5, "breakeven_r": 1}, "close_on_opposite": True,
+                   "summary": "The strongest results, but only 3–4 trades a year.",
+                   "details": ["Defaults: XAUUSD PF 2.47 on 58 trades since 2007, 57% wins.",
+                               "EURUSD PF 1.43 on 83 trades, 53% wins.",
+                               "Small samples: treat the exact numbers with caution."],
+                   "evidence": "XAUUSD PF 1.92–2.75; EURUSD PF 1.10–1.56."},
+        },
+        "improvements": [
+            "Biggest gain: run it on H4 or D1. Below H4 most band breaks are noise, and EURUSD loses there.",
+            "Use 2.5 standard deviation bands and the 200 EMA trend filter (the defaults): both cut false breakouts.",
+            "Keep the ATR stops with break-even and trailing: breakouts win about half the time, so the winners must run.",
+            "If head-fakes still hurt, require volume (vol_mult 1.5) or a tighter Squeeze (squeeze_pct 10).",
+        ],
+    },
 }

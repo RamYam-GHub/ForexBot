@@ -165,6 +165,12 @@ class StrategyStats:
             volume_step=info.volume_step or 0.01, volume_max=info.volume_max or 100.0)
         if strategy_class(s["name"]).sets_own_stops:
             cfg.trail_pips = None
+        if adv.get("atr_stops"):                   # tips given as ATR stops (Stops in = ATR): test exactly those
+            st = adv["atr_stops"]
+            cfg.stop_mode, cfg.atr_period = "atr", int(st.get("atr_period") or 14)
+            cfg.sl_atr, cfg.rr = float(st.get("sl_atr") or 1.5), st.get("rr")
+            cfg.trail_atr, cfg.trail_start_r = st.get("trail_atr"), st.get("trail_start_r")
+            cfg.breakeven_r = st.get("breakeven_r")
         res = run_backtest(df, strat, cfg)
         test = df.iloc[strat.min_bars:]
         years = max((test.index[-1] - test.index[0]).total_seconds() / (365.25 * 86400), 1 / 365.25)

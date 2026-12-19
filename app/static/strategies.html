@@ -470,7 +470,7 @@ function renderCards() {
 
 // ---------------------------------------------------------------- automatic bot name
 // "XAUUSD M15 Donchian Breakout": follows Symbol / Timeframe / Strategy until you type your own name.
-const ACRONYMS = { sma: "SMA", rsi: "RSI", ema: "EMA", adx: "ADX", fib: "Fib", macd: "MACD", atr: "ATR" };
+const ACRONYMS = { bb: "Bollinger",  sma: "SMA", rsi: "RSI", ema: "EMA", adx: "ADX", fib: "Fib", macd: "MACD", atr: "ATR" };
 const prettyStrategy = n => String(n || "").split("_").map(w => ACRONYMS[w] || (w[0] || "").toUpperCase() + w.slice(1)).join(" ");
 let nameAuto = true;
 function autoName(sym = bf.elements.symbol.value, tf = bf.elements.timeframe.value, st = bf.elements.strategy.value) {
@@ -516,6 +516,7 @@ function selectStrategy(name, { keepParams = false } = {}) {
     }
   }
   for (const f of [bf, btf]) clearUnused(f);
+  if (s.bot_defaults?.stop_mode) for (const f of keepParams ? [btf] : [bf, btf]) f.dispatchEvent(new Event("change"));   // show that mode's fields
   $("#detailsName").textContent = "· " + s.name;
   $("#btName").textContent = "· " + s.name;
   $("#botsName").textContent = "· " + s.name;
@@ -868,7 +869,7 @@ setInterval(() => refreshHeader().catch(() => {}), 5000);
 </script>
 <script>
 // members only get Pick a strategy, New bot and Backtest: the details panel script is admin-only
-if (!LIMITED) document.write('<script src="/static/strategy_guide.js?v=18"><\/script>');
+if (!LIMITED) document.write('<script src="/static/strategy_guide.js?v=19"><\/script>');
 </script>
 <script src="/static/tradeplan.js?v=21"></script>
 <script>init();</script>
