@@ -869,3 +869,44 @@ def test_backtest_starting_balance_and_risk_sizing():
     assert all(abs(x["risk_pct"] - 1) < 0.1 for x in big["trades"])
     small = run_backtest(df, st, BacktestConfig(sl_pips=20, tp_pips=40, trail_pips=None, risk_percent=1, initial_balance=200))
     assert small["trades"][0]["lots"] == 0.01 and small["stats"]["max_risk_per_trade_pct"] >= 1.0
+
+
+def test_run_every_checks_forming_candle_once_per_interval(tmp_path, monkeypatch):
+    """run_every shorter than the timeframe: the strategy also runs on the forming candle, once per interval,
+    and the same signal on the same candle is never traded twice."""
+    import app.engine as eng
+    from app.strategies import base
+
+    seen = []
+
+    class LastBarBuy(AlwaysBuy):
+        name = "last_bar_buy_test"
+
+        def generate_signals(self, df):
+            seen.append(df.index[-1])
+            s = pd.Series(0, index=df.index)
+            s.iloc[-1] = 1
+            return s
+
+    monkeypatch.setitem(base._REGISTRY, "last_bar_buy_test", LastBarBuy)
+    broker = PaperBroker()
+    store = BotStore(tmp_path / "bots.json")
+    engine = TradingEngine(broker, store, Settings("paper", None, "", "", None, "", 1, tmp_path, 50, 10), FakeNotifier())
+    bot = store.create(BotSettings(strategy="last_bar_buy_test", timeframe="H1", run_every="M1", max_positions=5,
+                                   close_on_opposite=False))
+    clock = [1_800_000_000.0 + 600]            # 10 minutes into an hour
+    monkeypatch.setattr(eng.time, "time", lambda: clock[0])
+    engine.process_bot(bot)                    # first look: observe only
+    assert not broker.positions(magic=bot.magic) and not seen
+    engine.process_bot(bot)                    # same minute: nothing to do
+    assert not seen
+    clock[0] += 60                             # next minute: runs on the forming H1 candle and buys
+    engine.process_bot(bot)
+    assert len(seen) == 1 and seen[0] > engine._last_bar[bot.id]
+    assert len(broker.positions(magic=bot.magic)) == 1
+    clock[0] += 60                             # next minute: same candle, same signal -> not traded again
+    engine.process_bot(bot)
+    assert len(seen) == 2 and len(broker.positions(magic=bot.magic)) == 1
+    assert eng.intrabar_secs(bot) == 60
+    assert eng.intrabar_secs(BotSettings(timeframe="M1", run_every="M5")) is None   # longer than the candle: candle close
+    assert eng.intrabar_secs(BotSettings(timeframe="M15")) is None

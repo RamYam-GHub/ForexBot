@@ -64,7 +64,7 @@ def review(trade: dict, df: pd.DataFrame, entry_i: int, exit_i: int, pip: float,
         if x is not None and x < (18 if strategy == "amtbl" else 20):
             add("warn", "Sideways market (weak trend)",
                 f"ADX(14) was {x:.0f} at entry (below 20 = no clear trend): crossover and breakout signals whipsaw.",
-                "Filter weak trends: sma_cross adx_min 20, or amtbl min_score 80.")
+                "Filter weak trends: sma_cross adx_min 20, ema_cross_trend adx_min 25, or amtbl min_score 80.")
         if spread_pips and risk and spread_pips / risk >= 0.15:
             add("warn", "The spread ate a big part of the risk",
                 f"Spread {spread_pips:.1f} pips is {spread_pips / risk * 100:.0f}% of the {risk:.1f}-pip stop: the trade "
@@ -141,12 +141,17 @@ def _adx(df, i):
 def _entry_fix(strategy):
     if strategy == "sma_cross":
         return "Add the trend filter (trend_ema 200) or slower averages (fast 50 / slow 200), or move to H1."
+    if strategy == "ema_cross_trend":
+        return "Raise adx_min to 25 so only strong trends trade, use the slower 12/26 pair, or move to H4."
     if strategy == "amtbl":
         return "Raise min_score to 80 so only the strongest setups trade, or limit it to one engine (engines)."
     return "Add a trend or strength filter to the strategy, or trade a higher timeframe."
 
 
 def _trend_fix(strategy):
+    if strategy == "ema_cross_trend":
+        return ("Keep trend_ema at 200 (the default) so it only buys above / sells below the 200 EMA; if it is 0, "
+                "the trend filter is off.")
     if strategy == "sma_cross":
         return "Set trend_ema to 200 so it only buys above / sells below the 200 EMA."
     if strategy == "amtbl":

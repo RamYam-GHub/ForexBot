@@ -220,14 +220,28 @@
       const { Q, px, cur } = X;
       const tfMin = G.preview?.timeframe_minutes;
       const out = [ownStops(d) ? ownStopsNote() : "", card("When is an order placed?", ul([
-        [`Every ${Q.poll_seconds} s the engine checks this bot, but the strategy only runs when a new `, b(d.timeframe),
-         " candle has closed", tfMin === 15 ? " (at :00, :15, :30 and :45)" : "", "."],
-        ["If the strategy gives ", b("BUY"), " or ", b("SELL"), " on that closed candle, a ", b("market order"),
-         " is sent straight away, usually within a few seconds of the candle close."],
+        ...(() => {
+          const SEC = { M1: 60, M5: 300, M15: 900, M30: 1800, H1: 3600, H4: 14400, D1: 86400 };
+          const WORD = { M1: "every minute", M5: "every 5 minutes", M15: "every 15 minutes", M30: "every 30 minutes", H1: "every hour", H4: "every 4 hours" };
+          const at = tfMin === 15 ? " (at :00, :15, :30 and :45)" : "";
+          if (d.run_every && SEC[d.run_every] < SEC[d.timeframe]) return [
+            ["The strategy runs ", b(WORD[d.run_every]), " (Run every) on the ", b(d.timeframe), " candles, ",
+             b("including the candle that is still forming"), ", and again when each ", b(d.timeframe), " candle closes", at, "."],
+            ["If it gives ", b("BUY"), " or ", b("SELL"), ", a ", b("market order"), " is sent straight away, so a trade can open ",
+             "before the candle closes. The same signal on the same candle is traded only once."],
+            [b("Note:"), " a signal on a forming candle can disappear by the time the candle closes (e.g. the EMAs cross and uncross). ",
+             "Backtests only see closed candles, so live entries can differ from the backtest. Choose ", b("Candle close only"), " to match the backtest exactly."]];
+          return [
+            [`Every ${Q.poll_seconds} s the engine checks this bot, but the strategy only runs when a new `, b(d.timeframe),
+             " candle has closed", at, d.run_every ? ` (Run every ${WORD[d.run_every] || d.run_every} is not shorter than the candle, so it changes nothing)` : "", "."],
+            ["If the strategy gives ", b("BUY"), " or ", b("SELL"), " on that closed candle, a ", b("market order"),
+             " is sent straight away, usually within a few seconds of the candle close."]];
+        })(),
         ["Before sending, these checks run in order: ", b("Close on opposite"), " → ", b("Max positions"),
          ` (this bot) → global limit of ${Q.max_open_positions} open positions → trading not halted by the daily loss limit (${Q.max_daily_loss_pct}%).`],
         ["The first candle that closes after you press ", b("Start"), " (or save an edit) is only observed, never traded, so the bot never acts on an old signal."],
-        G.preview ? ["Next check: ", b(fmtT(G.preview.next_evaluation)), ` (${G.preview.time_note}).`] : "",
+        G.preview ? [d.run_every && d.run_every !== d.timeframe && ({ M1: 1, M5: 5, M15: 15, M30: 30, H1: 60, H4: 240 }[d.run_every] || 1e9) < tfMin
+          ? "Next candle-close check: " : "Next check: ", b(fmtT(G.preview.next_evaluation)), ` (${G.preview.time_note}).`] : "",
       ].filter(Boolean), "ol"))];
 
       out.push(card("Entry price",

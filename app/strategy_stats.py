@@ -83,11 +83,17 @@ class StrategyStats:
 
     def get(self, symbol: str, refresh: bool = False) -> dict:
         symbol = symbol.strip().upper()
-        names = [s["name"] for s in list_strategies()]
+        strats = {s["name"]: s for s in list_strategies()}
         now = time.time()
+
+        def outdated(n, v):  # also rebuild when the Timeframe tips now point to another timeframe or params
+            tf, adv = pick_timeframe(strats[n])
+            return v.get("tf") != tf or v.get("params", {}) != {k: x for k, x in (adv.get("params") or {}).items()
+                                                                if k in strats[n]["default_params"]}
         with self._lock:
-            items = {n: self._cache.get(f"{symbol}|{n}") for n in names}
-            stale = [n for n, v in items.items() if refresh or not v or now - v.get("at", 0) > CACHE_SEC]
+            items = {n: self._cache.get(f"{symbol}|{n}") for n in strats}
+            stale = [n for n, v in items.items() if refresh or not v or now - v.get("at", 0) > CACHE_SEC
+                     or (not v.get("error") and outdated(n, v))]
             building = symbol in self._busy
             if stale and not building:
                 self._busy.add(symbol)

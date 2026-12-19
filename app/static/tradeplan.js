@@ -80,6 +80,16 @@
     return +lots.toFixed(dec);
   }
 
+  let OS = null, osKey = "", osAt = 0;
+  async function ownStops(d) {             // the SL / TP the strategy itself would set for a trade entered now
+    const key = JSON.stringify([d.strategy, d.params, d.symbol, d.timeframe]);
+    if (key === osKey && Date.now() - osAt < 60000) return OS;
+    try { OS = await api("/api/strategies/stops", { method: "POST", body: JSON.stringify({ strategy: d.strategy, params: d.params || {}, symbol: (d.symbol || "").trim(), timeframe: d.timeframe }) }); }
+    catch { OS = null; }
+    osKey = key; osAt = Date.now();
+    return OS;
+  }
+
   async function draw() {
     let d;
     try { d = formData(form); } catch { return; }
@@ -88,6 +98,8 @@
     if (!q) { chart.replaceChildren(); facts.replaceChildren(); return; }
     const inMoney = d.stop_mode === "money";
     d = pipStops(d, q);                      // $ stops -> pips at the bot's lots, then the same preview as pips
+    const os = st?.sets_own_stops ? await ownStops(d) : null;
+    if (os?.available) d = { ...d, sl_pips: os.sl_pips, tp_pips: os.tp_pips };  // the strategy's own levels replace the pip fields
     const buy = side === "buy", S = simulate(d, q, buy), dg = q.digits, pip = q.pip;
     const px = v => v.toFixed(dg), P = v => (v / pip).toFixed(1);
     const lots = lotsFor(d, q, S.slD / pip), perPip = lots * (q.pip_value_per_lot || 10), cur = q.currency || "";
@@ -152,6 +164,8 @@
         (d.tp_money ? `, TP $${d.tp_money} = ${d.tp_pips} pips` : ", no TP") +
         (d.trail_start_money ? `, trailing starts at +$${d.trail_start_money} (${d.trail_activation_pips} pips), locks $${d.trail_lock_money || 0}, then moves $${d.trail_step_money || 0} (${d.trail_step_pips} pips) at a time.` : ", no trailing.")) : "",
       st?.exit_at_bar_close && (d.params || {}).exit_at_candle_close !== false ? el("div", { class: "tp-warn" }, `${st.name} closes every trade at the close of the candle it opened in, so most trades end before reaching the SL, TP or trailing levels shown here.`) : "",
+      st?.sets_own_stops && os?.available ? el("div", { class: "tp-note" }, `${st.name} sets its own stops: ${os.how}. At the current ${os.timeframe} ATR(14) of ${os.atr_pips} pips that is SL ${os.sl_pips} pips` +
+        (os.tp_pips ? ` and TP ${os.tp_pips} pips` : "") + `, shown here. The form's SL / TP pip fields are ignored; the distances change with volatility.`) :
       st?.sets_own_stops ? el("div", { class: "tp-warn" }, `${st.name} sets its own SL/TP from price levels, so these pip values are not used for its trades. The picture shows the trailing / break-even rules only.`) : "",
       li("Risk at SL", `−${P(S.slD)} pips · −${money(S.slD / pip * perPip)} ${cur}`, "neg"),
       li("Target", S.tpD ? `+${P(S.tpD)} pips · +${money(S.tpD / pip * perPip)} ${cur}` : "none (exits by SL / trailing / opposite signal)", S.tpD ? "pos" : ""),

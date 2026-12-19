@@ -42,6 +42,15 @@ def read_history_start(data_dir) -> datetime | None:
         return None
 
 
+def intrabar_secs(bot) -> int | None:
+    """Seconds between "run every" checks when they are shorter than the bot's candle, else None."""
+    run = getattr(bot, "run_every", None)
+    if not run:
+        return None
+    secs = TIMEFRAME_SECONDS[run]
+    return secs if secs < TIMEFRAME_SECONDS[bot.timeframe] else None
+
+
 class TradingEngine:
     def __init__(self, broker: Broker, store: BotStore, settings: Settings,
                  notifier: TelegramNotifier | None = None):
@@ -66,6 +75,8 @@ class TradingEngine:
         self.halted = False
         self.events: deque[dict] = deque(maxlen=500)
         self._last_bar: dict[str, pd.Timestamp] = {}
+        self._last_run: dict[str, int] = {}                 # bot id -> last "run every" slot evaluated
+        self._fired: dict[str, tuple] = {}                  # bot id -> (candle time, signal) already acted on
         self._known: dict[int, Position] | None = None  # open positions of our bots, for close detection
         # ticket -> [{"time", "sl", "reason"}]: stop-loss changes seen by this process (chart panel)
         self.sl_log: dict[int, list[dict]] = {}
@@ -131,6 +142,9 @@ class TradingEngine:
                 wait = min(wait, FAST_POLL)                      # new candle not seen yet: check again soon
             else:
                 wait = min(wait, secs - since + BAR_WAKE_DELAY)  # wake right after the next candle closes
+            run = intrabar_secs(b)
+            if run:
+                wait = min(wait, run - now % run + BAR_WAKE_DELAY)  # wake at the next "run every" interval
         return max(0.05, wait)
 
     def _event(self, level: str, msg: str, bot: BotConfig | None = None) -> None:
@@ -236,22 +250,40 @@ class TradingEngine:
             return
         last_closed = df.index[-1]
         seen_before = bot.id in self._last_bar
-        if self._last_bar.get(bot.id) == last_closed:
-            return  # no new bar yet
+        run = intrabar_secs(bot)
+        slot = int(time.time() // run) if run else None
+        new_bar = self._last_bar.get(bot.id) != last_closed
         self._last_bar[bot.id] = last_closed
         if not seen_before:
+            self._last_run[bot.id] = slot
             return  # first look after (re)start: don't act on a bar that closed before we were watching
+        forming = False
+        if new_bar:
+            self._last_run[bot.id] = slot   # the candle-close check counts as this interval's run
+        elif run and self._last_run.get(bot.id) != slot:
+            self._last_run[bot.id] = slot   # "run every": evaluate on the still-forming candle
+            bar = self._forming_bar(bot, df, last_closed)
+            if bar is None:
+                return
+            df = pd.concat([df, bar])
+            last_closed, forming = df.index[-1], True
+        else:
+            return  # no new bar yet (and no "run every" interval due)
 
         orders = strategy.generate_orders(df)   # strategies with their own SL/TP price levels
         levels = orders.iloc[-1] if orders is not None else None
         signal = int(levels["signal"]) if levels is not None else int(strategy.generate_signals(df).iloc[-1])
         if signal == 0:
             return
+        if self._fired.get(bot.id) == (last_closed, signal):
+            return  # already acted on this signal on this candle (it fired while the candle was forming)
+        self._fired[bot.id] = (last_closed, signal)
         side = Side.BUY if signal > 0 else Side.SELL
         extra = ""
         if levels is not None:
             extra = f" (strategy levels: SL {levels['sl']:.{info.digits}f}, TP {levels['tp']:.{info.digits}f})"
-        self._event("info", f"Signal {side.value.upper()} on {bot.symbol} {bot.timeframe} bar {last_closed}{extra}", bot)
+        self._event("info", f"Signal {side.value.upper()} on {bot.symbol} {bot.timeframe} "
+                            f"{'forming ' if forming else ''}bar {last_closed}{extra}", bot)
         close_px = float(df["close"].iloc[-1])
         if not in_hours(parse_hours(bot.trade_hours), datetime.now(timezone.utc)):
             self._event("info", f"{side.value.upper()} signal skipped: outside trading hours {bot.trade_hours} UTC", bot)
@@ -279,6 +311,19 @@ class TradingEngine:
                        last_closed, close_px)
             return
         self.open_trade(bot, side, info, levels)
+
+    def _forming_bar(self, bot: BotConfig, df: pd.DataFrame, last_closed) -> pd.DataFrame | None:
+        """The still-forming candle as a 1-row frame (from the broker, else built from the live price)."""
+        start = last_closed + pd.Timedelta(seconds=TIMEFRAME_SECONDS[bot.timeframe])
+        fb = self.broker.get_forming_bar(bot.symbol, bot.timeframe)
+        if fb and pd.Timestamp(fb["time"]) >= start:
+            row = {k: float(fb[k]) for k in ("open", "high", "low", "close")} | {"volume": fb.get("volume", 0)}
+            t = pd.Timestamp(fb["time"])
+        else:
+            bid = float(self.broker.get_tick(bot.symbol).bid)
+            o = float(df["close"].iloc[-1])
+            row, t = {"open": o, "high": max(o, bid), "low": min(o, bid), "close": bid, "volume": 0}, start
+        return pd.DataFrame([row], index=pd.DatetimeIndex([t if t.tzinfo else t.tz_localize("UTC")], name=df.index.name))
 
     def open_trade(self, bot: BotConfig, side: Side, info: SymbolInfo, levels=None) -> None:
         tick = self.broker.get_tick(bot.symbol)
@@ -541,3 +586,5 @@ class TradingEngine:
 
     def forget_bot(self, bot_id: str) -> None:
         self._last_bar.pop(bot_id, None)
+        self._last_run.pop(bot_id, None)
+        self._fired.pop(bot_id, None)

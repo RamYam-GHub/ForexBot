@@ -1,55 +1,51 @@
 import numpy as np
 import pandas as pd
 
-from app.indicators import adx, atr, ema
+from app.indicators import adx, ema
 from app.strategies.base import Strategy, register
 
 
 @register
 class EmaCrossTrend(Strategy):
     """EMA Crossover Trend Bot: a fast/slow EMA cross, taken only in the direction of a long trend EMA and only
-    when ADX says the market is trending. Stops are sized from ATR so they follow the market's volatility."""
+    when ADX says the market is trending. It only decides the entry; SL / TP / trailing are the bot's settings."""
     name = "ema_cross_trend"
     description = ("EMA Crossover Trend Bot: BUY when EMA 9 crosses above EMA 21 with price above EMA 200 and ADX "
-                   "trending; SELL on the mirror. ATR stop, 2R target, market order.")
-    default_params = {"fast": 9, "slow": 21, "trend_ema": 200, "adx_min": 20, "sl_atr": 1.5, "rr": 2.0}
-    sets_own_stops = True
-    bot_defaults = {"max_positions": 1, "close_on_opposite": True, "risk_percent": 1.0, "stop_mode": "pips",
-                    "trail_pips": None, "trail_atr": None, "breakeven_r": None, "max_hold_bars": None}
+                   "trending; SELL on the mirror. Market order.")
+    default_params = {"fast": 9, "slow": 21, "trend_ema": 200, "adx_min": 20}
+    bot_defaults = {"max_positions": 1, "close_on_opposite": True}
     rules = [
         "Calculates three exponential moving averages (EMA) of the candle close: fast (`fast`, 9), slow (`slow`, 21) "
-        "and trend (`trend_ema`, 200), plus ADX(14) and ATR(14).",
+        "and trend (`trend_ema`, 200), plus ADX(14).",
         "BUY at the close of a candle where the fast EMA crosses above the slow EMA (it was below at the previous "
         "close), the close is above the trend EMA, and ADX(14) is at least `adx_min`.",
         "SELL on the mirror: the fast EMA crosses below the slow EMA, the close is below the trend EMA and ADX ≥ `adx_min`.",
-        "Entry is a market order at the next candle's open, so there's no waiting for a limit price.",
-        "Stop loss: `sl_atr` × ATR(14) (1.5) from the signal candle's close. Take profit: `rr` × that distance (2R). "
-        "The bot's own SL/TP pip fields are ignored.",
-        "A trade also closes on the opposite cross when Close on opposite = Yes (the default for this strategy).",
+        "Entry is a market order, sent as soon as the signal appears.",
+        "The strategy only decides when to enter. A trade exits by its SL, its TP, the trailing stop, "
+        "or an opposite signal (if Close on opposite = Yes, the default for this strategy).",
     ]
     notes = [
         "Trend-following: the 200 EMA keeps it on the side of the bigger trend and ADX keeps it out of flat markets, "
         "which cuts most of the whipsaws a plain EMA cross suffers.",
-        "Expect a win rate around 35–45% with winners about twice the size of losers; the edge comes from the 2R target.",
-        "Works best from M30 to H4. On M1–M5 the spread and noise eat the edge. Set adx_min to 0 to switch the ADX filter off, "
+        "Works best on H4. On M1–M30 the spread and noise eat the edge. Set adx_min to 0 to switch the ADX filter off, "
         "or trend_ema to 0 to switch the trend filter off.",
+        "Size the SL / TP from volatility: the Timeframe tips suggest stops in ATR for each timeframe and fill them in "
+        "with Apply to the form.",
     ]
     param_info = {
         "fast": "Candles in the fast EMA. Must be smaller than slow.",
         "slow": "Candles in the slow EMA.",
         "trend_ema": "Trend filter EMA length: BUY only above it, SELL only below it. 0 = off.",
         "adx_min": "Only trade when ADX(14) is at least this value. 0 = off.",
-        "sl_atr": "Stop-loss distance in ATR(14) from the signal candle's close.",
-        "rr": "Take profit as a multiple of the stop distance (2 = 2R).",
     }
 
     def __init__(self, **params):
+        for old in ("sl_atr", "rr"):   # stop settings of the first version: the bot's SL / TP are used now
+            params.pop(old, None)
         super().__init__(**params)
         p = self.params
         if int(p["fast"]) < 1 or int(p["fast"]) >= int(p["slow"]):
             raise ValueError("ema_cross_trend: 'fast' must be at least 1 and smaller than 'slow'")
-        if float(p["sl_atr"]) <= 0 or float(p["rr"]) <= 0:
-            raise ValueError("ema_cross_trend: sl_atr and rr must be > 0")
 
     @property
     def min_bars(self) -> int:
@@ -74,16 +70,6 @@ class EmaCrossTrend(Strategy):
             buy &= strong
             sell &= strong
         return pd.Series(np.where(buy, 1, np.where(sell, -1, 0)), index=df.index, dtype=int)
-
-    def generate_orders(self, df: pd.DataFrame) -> pd.DataFrame:
-        sig = self.generate_signals(df)
-        risk = float(self.params["sl_atr"]) * atr(df)
-        c, rr = df["close"], float(self.params["rr"])
-        sl = np.where(sig == 1, c - risk, np.where(sig == -1, c + risk, np.nan))
-        tp = np.where(sig == 1, c + rr * risk, np.where(sig == -1, c - rr * risk, np.nan))
-        out = pd.DataFrame({"signal": sig, "sl": sl, "tp": tp}, index=df.index)
-        out.loc[~np.isfinite(risk) | (risk <= 0), "signal"] = 0
-        return out
 
     def indicators(self, df):
         p = self.params

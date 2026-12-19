@@ -48,6 +48,11 @@ class Strategy(ABC):
         entry price; NaN = no limit). Return None to use the bot's SL/TP pips."""
         return None
 
+    def plan_stops(self, df: pd.DataFrame) -> dict | None:
+        """Optional, for strategies with their own stops: SL / TP distances (price units) a trade entered now
+        would get, plus a short "how" text, for the New bot form's trade plan. None = can't say in advance."""
+        return None
+
     def indicators(self, df: pd.DataFrame) -> dict:
         """Series to draw in the details chart:
         {"overlays": {label: series on price scale},

@@ -94,6 +94,10 @@ class BotSettings(BaseModel):
     name: str = Field("My bot", min_length=1, max_length=80)
     symbol: str = Field("EURUSD", min_length=1, max_length=32, pattern=r"^[A-Za-z0-9._#+\-]+$")
     timeframe: str = Field("M15", pattern="^(M1|M5|M15|M30|H1|H4|D1)$")
+    # How often the strategy runs. None = once per closed candle of `timeframe` (the backtest's behaviour).
+    # Shorter than the timeframe = it also runs on the still-forming candle at every interval (faster entries,
+    # but a signal can come and go before the candle closes).
+    run_every: str | None = Field(None, pattern="^(M1|M5|M15|M30|H1|H4|D1)$")
     strategy: str = "sma_cross"
     params: dict = Field(default_factory=dict)
     lots: float = Field(0.01, gt=0)

@@ -108,6 +108,10 @@
         <label>Timeframe <select name="timeframe">
           <option>M1</option><option>M5</option><option selected>M15</option><option>M30</option>
           <option>H1</option><option>H4</option><option>D1</option></select></label>
+        <label title="How often the strategy runs. Shorter than the timeframe: it also checks the still-forming candle at that interval, so it can enter before the candle closes (a signal can then disappear by the close; backtests only see closed candles). Candle close: once per closed candle, like the backtest.">Run every <select name="run_every">
+          <option value="M1" selected>1 minute</option><option value="M5">5 minutes</option><option value="M15">15 minutes</option>
+          <option value="M30">30 minutes</option><option value="H1">1 hour</option><option value="H4">4 hours</option>
+          <option value="">Candle close only</option></select><span class="ist-hint muted" id="runHint"></span></label>
         <label>Strategy <select name="strategy" class="strategySelect"></select></label>
         <label>Lots <input name="lots" type="number" step="0.01" value="0.01"></label>
         <label class="stop-pips">Risk % (overrides lots) <input name="risk_percent" type="number" step="0.1"></label>
@@ -257,6 +261,16 @@ const LIMITED = window.FB_ME?.role !== "admin";     // members: no Improvement i
 if (LIMITED) { $("#sec-ideas").hidden = true; $("#sec-details").hidden = true; }
 const RATE_ORDER = ["M1", "M5", "M15", "M30", "H1", "H4", "D1"];
 
+const TF_SEC = { M1: 60, M5: 300, M15: 900, M30: 1800, H1: 3600, H4: 14400, D1: 86400 };
+const RUN_WORD = { M1: "every minute", M5: "every 5 min", M15: "every 15 min", M30: "every 30 min", H1: "every hour", H4: "every 4 h", D1: "every day" };
+function runText(b) {
+  return b.run_every && TF_SEC[b.run_every] < TF_SEC[b.timeframe] ? `runs ${RUN_WORD[b.run_every]} (forming candle)` : `runs at each ${b.timeframe} close`;
+}
+function syncRunHint() {
+  const f = bf.elements, r = f.run_every.value, tf = f.timeframe.value;
+  $("#runHint").textContent = !r ? `once per closed ${tf} candle` : TF_SEC[r] < TF_SEC[tf]
+    ? `checks the forming ${tf} candle ${RUN_WORD[r]}` : `same as candle close (${tf} is not longer)`;
+}
 function setUrl() {
   const u = new URL(location.href);
   u.searchParams.set("s", current);
@@ -277,7 +291,7 @@ function renderBots() {
     ...list.map(b => el("tr", { class: (b.id === editingId ? "editing " : "") + (b.id === btBotId ? "bt-of" : ""), "data-bot": b.id },
       el("td", {}, el("b", {}, b.name), el("div", { class: "muted st-bots-params", title: JSON.stringify(b.params) },
         Object.entries(b.params || {}).map(([k, v]) => `${k} ${v}`).join(" · ") || "default params")),
-      el("td", {}, b.symbol), el("td", {}, b.timeframe),
+      el("td", {}, b.symbol), el("td", {}, b.timeframe, el("div", { class: "muted st-bots-params" }, runText(b))),
       el("td", {}, b.risk_percent && b.stop_mode !== "money" ? `${b.risk_percent}% risk` : `${b.lots} lot`),
       el("td", {}, stopsText(b)),
       b.trade_hours ? el("td", {}, b.trade_hours + " UTC", el("div", { class: "muted st-bots-params" }, istHours(b.trade_hours))) : el("td", {}, "any time"),
@@ -693,6 +707,7 @@ function markOwnStops() {
   }
 }
 for (const f of [bf, btf]) f.addEventListener("change", markOwnStops);
+bf.addEventListener("change", syncRunHint); syncRunHint();
 
 // trading hours: show the same window in India time (IST) under the UTC field
 function syncIst() {
@@ -747,7 +762,7 @@ btf.onsubmit = async ev => {
         + "A stop-loss exit fills at that SL price; it only fills worse when a candle opens beyond it (gap)."));
     }
     drawCurve(r.equity_curve.map(p => p.equity), start);
-    const fpx = v => v == null ? "–" : +Number(v).toFixed(6);
+    const fpx = v => v == null ? "–" : +Number(v).toFixed(r.digits ?? Math.max(0, Math.ceil(-Math.log10(r.pip || 0.0001)) + 1));
     table($("#btTrades"), ["Entry", "Exit", "Side", "Entry px", "SL px", "TP px", "Exit px", "Reason", "SL pips", "Pips", "Lots", "Profit", "Balance"],
       r.trades.slice().reverse().map((t, k) => el("tr", { "data-bt": `bt${btRun}-${k}`, title: "Click for the chart and a review of this trade",
           onclick: () => window.PositionChart?.openBacktest(`bt${btRun}-${k}`, { ...reqBody, spread_pips: r.spread_pips, trade: t }) },
@@ -802,9 +817,9 @@ setInterval(() => refreshHeader().catch(() => {}), 5000);
 </script>
 <script>
 // members only get Pick a strategy, New bot and Backtest: the details panel script is admin-only
-if (!LIMITED) document.write('<script src="/static/strategy_guide.js?v=15"><\/script>');
+if (!LIMITED) document.write('<script src="/static/strategy_guide.js?v=16"><\/script>');
 </script>
-<script src="/static/tradeplan.js?v=19"></script>
+<script src="/static/tradeplan.js?v=20"></script>
 <script>init();</script>
 <script src="/static/datatable.js?v=16"></script>
 <link rel="stylesheet" href="/static/position_chart.css?v=18">

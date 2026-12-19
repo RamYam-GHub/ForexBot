@@ -908,6 +908,26 @@ def strategy_preview(req: PreviewRequest):
     }
 
 
+@app.post("/api/strategies/stops", dependencies=[api])
+def strategy_stops(req: PreviewRequest):
+    """SL / TP (pips) a strategy that sets its own stops would use for a trade entered now (trade plan preview)."""
+    try:
+        strat = create_strategy(req.strategy, req.params)
+        info = broker.symbol_info(req.symbol)
+        if not getattr(strat, "sets_own_stops", False):
+            return {"available": False}
+        df = broker.get_bars(req.symbol, req.timeframe, strat.min_bars + 50)
+        p = strat.plan_stops(df) if len(df) >= 20 else None
+    except Exception as e:
+        raise HTTPException(400, str(e))
+    if not p:
+        return {"available": False}
+    pip = info.pip
+    return {"available": True, "sl_pips": round(p["sl"] / pip, 1), "tp_pips": round(p["tp"] / pip, 1) if p.get("tp") else None,
+            "atr_pips": round(p["atr"] / pip, 1) if p.get("atr") else None, "how": p.get("how", ""),
+            "timeframe": req.timeframe, "bar": df.index[-1].isoformat()}
+
+
 # ---------- ideas / recommendations / advisor ----------
 class IdeasRequest(BaseModel):
     ideas: list[str] = Field(default_factory=list)
@@ -1267,6 +1287,7 @@ def backtest(req: BacktestRequest):
     result["symbol"] = info.name
     result["spread_pips"] = spread
     result["pip"] = info.pip
+    result["digits"] = info.digits
     return result
 
 

@@ -70,6 +70,23 @@ BY_STRATEGY = {
         {"id": "sma_to_h1", "title": "Move to H1", "why": "Crossovers lose on M1–M5 (spread + noise); every pair was profitable on gold H1.",
          "source": "backtest", "refs": ["own"], "change": {"timeframe": "H1", "stops_atr": {"sl": 1.5, "tp": 3.0, "trail": 1.5, "act": 1.0}}},
     ],
+    "ema_cross_trend": [
+        {"id": "ect_to_h4", "title": "Move to H4 with SL 2× / TP 4× ATR and no ADX filter",
+         "why": "The best timeframe in our backtests: gold PF 1.56 (306 trades since 2007), EURUSD PF 1.35. Below H1 "
+                "the spread and noise cut it to break-even or worse.",
+         "source": "backtest", "refs": ["own"],
+         "change": {"timeframe": "H4", "params": {"adx_min": 0}, "stops_atr": {"sl": 2.0, "tp": 4.0, "trail": None}}},
+        {"id": "ect_stops_15_45", "title": "ATR stops: SL 1.5× ATR, TP 4.5× ATR",
+         "why": "The strategy wins only 25–40% of trades, so it needs a target about 3× the stop. SL below 1× ATR was "
+                "hit by normal noise and lost on almost every timeframe.",
+         "source": "backtest", "refs": ["own"], "change": {"stops_atr": {"sl": 1.5, "tp": 4.5, "trail": None}}},
+        {"id": "ect_adx25", "title": "Stricter trend filter: ADX ≥ 25 (H1 and below)",
+         "why": "On gold H1 it turned the defaults (losing) into PF 1.26. On H4/D1 leave ADX off: it removes good trends there.",
+         "source": "backtest", "refs": ["own", "tharp_adx"], "change": {"params": {"adx_min": 25}}},
+        {"id": "ect_12_26", "title": "Slower pair 12/26 (MACD lengths)",
+         "why": "Fewer, cleaner crosses: the best D1 setting on both symbols (gold PF 1.97, EURUSD PF 1.52).",
+         "source": "backtest", "refs": ["own"], "change": {"params": {"fast": 12, "slow": 26}}},
+    ],
 }
 
 # Research notes recorded in the recommendations log (source = research). Add new entries when

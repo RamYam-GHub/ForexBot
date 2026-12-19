@@ -69,4 +69,59 @@ ADVICE = {
             "Confirm with a higher timeframe: e.g. on H1, only take BUY crosses when price is above the H4 200-SMA.",
         ],
     },
+    # ------------------------------------------------------------------ EMA cross trend
+    "ema_cross_trend": {
+        "source": ("From backtests on Vantage MT5 history run on 19 Dec 2026: XAUUSD and EURUSD, spread 28 / 1 pips, "
+                   "0.01 lot, close-on-opposite = Yes. Tested EMA 9/21, 12/26 and 20/50, ADX filter off / 20 / 25, and "
+                   "stops of 0.75, 1, 1.5 and 2 × ATR(14) with TP at 2× or 3× the stop. The suggested SL / TP below are "
+                   "the best stop for each timeframe, in ATR (Apply to the form converts them to pips). History: "
+                   "M1 ≈ 3 months, M5 ≈ 1.4 years, M15 ≈ 4 years, M30 ≈ 8 years, H1–D1 back to 2007 on gold. Ratings: "
+                   "Good = profit factor ≥ 1.25 over a decent sample · OK = 1.1–1.25 · Weak = about break-even · "
+                   "Avoid = lost money. Past results do not guarantee future ones."),
+        "tf": {
+            "M1": {"rating": "avoid", "params": {"fast": 20, "slow": 50, "adx_min": 25}, "sl_atr": 1.5, "tp_atr": 4.5, "trail_atr": None, "close_on_opposite": True,
+                   "summary": "Loses with the defaults; only the slowest setting scraped a small profit over 3 months of data.",
+                   "details": ["Defaults (9/21, ADX 20) lose at every stop size (PF 0.79–1.02). Tight stops (≤ 1 × ATR) lose most.",
+                               "EURUSD lost on every setting (PF 0.21–0.61). Use H4 instead."],
+                   "evidence": "XAUUSD best 20/50 ADX 25, SL 1.5 × ATR, TP 4.5 × ATR: PF 1.12 (252 trades, 3 months). EURUSD: PF < 0.62."},
+            "M5": {"rating": "ok", "params": {"fast": 9, "slow": 21, "adx_min": 20}, "sl_atr": 1.5, "tp_atr": 4.5, "trail_atr": None, "close_on_opposite": True,
+                   "summary": "Works on gold with an SL of 1.5 × ATR and a TP three times that. Not for EURUSD.",
+                   "details": ["9/21, ADX 20, SL 1.5 × ATR, TP 4.5 × ATR: PF 1.18 on 776 trades, 26% wins.",
+                               "With SL 1 × ATR / TP 3 × ATR: PF 1.08–1.12. Only 1.4 years of M5 history."],
+                   "evidence": "XAUUSD PF 1.04–1.18 across stops (1.4 years). EURUSD: PF 0.49–0.84 (avoid)."},
+            "M15": {"rating": "weak", "params": {"fast": 20, "slow": 50, "adx_min": 20}, "sl_atr": 2.0, "tp_atr": 4.0, "trail_atr": None, "close_on_opposite": True,
+                    "summary": "About break-even at best, and only with a wide stop. The defaults lose over 4 years.",
+                    "details": ["Best: 20/50, ADX 20, SL 2 × ATR, TP 4 × ATR: PF 1.05 on 538 trades.",
+                                "EURUSD lost on every setting (best PF 0.91)."],
+                    "evidence": "XAUUSD PF 0.71–1.05 across stops (4.2 years). EURUSD: PF 0.66–0.91."},
+            "M30": {"rating": "avoid", "params": {"fast": 20, "slow": 50, "adx_min": 0}, "sl_atr": 2.0, "tp_atr": 4.0, "trail_atr": None, "close_on_opposite": True,
+                    "summary": "No setting made money over 8 years on gold, at any stop size. Move to H4.",
+                    "details": ["Best: 20/50, no ADX, SL 2 × ATR, TP 4 × ATR: PF 0.99 on 1,178 trades.",
+                                "EURUSD at best broke even (PF 1.00)."],
+                    "evidence": "XAUUSD PF 0.68–0.99 (8.7 years). EURUSD: PF 0.74–1.00."},
+            "H1": {"rating": "ok", "params": {"fast": 9, "slow": 21, "adx_min": 25}, "sl_atr": 1.5, "tp_atr": 4.5, "trail_atr": None, "close_on_opposite": True,
+                   "summary": "Works on gold with a stricter ADX 25 filter, SL 1.5 × ATR and TP 4.5 × ATR.",
+                   "details": ["9/21, ADX 25, SL 1.5 × ATR, TP 4.5 × ATR: PF 1.26 on 203 trades (about 10 a year), 32% wins.",
+                               "Tighter stops do worse here (PF 1.07 at 1 × ATR). The defaults (ADX 20) lose.",
+                               "EURUSD about break-even on every setting (best PF 1.08)."],
+                   "evidence": "XAUUSD best 9/21 ADX 25: PF 1.26 (203 trades, since 2007). EURUSD: best PF 1.08."},
+            "H4": {"rating": "good", "params": {"fast": 9, "slow": 21, "adx_min": 0}, "sl_atr": 2.0, "tp_atr": 4.0, "trail_atr": None, "close_on_opposite": True,
+                   "summary": "Best timeframe: profitable on both symbols with most settings and stop sizes.",
+                   "details": ["Gold 9/21, no ADX filter, SL 2 × ATR, TP 4 × ATR: PF 1.56 on 306 trades, 38% wins.",
+                               "With a tighter SL 1 × ATR / TP 3 × ATR (12/26): PF 1.32. On H4 the ADX filter isn't needed.",
+                               "EURUSD: 20/50, ADX 20, SL 2 × ATR, TP 4 × ATR: PF 1.35 on 316 trades."],
+                   "evidence": "XAUUSD PF up to 1.56 (since 2007); 1 × ATR stops: 1.10–1.32. EURUSD: PF up to 1.35."},
+            "D1": {"rating": "good", "params": {"fast": 12, "slow": 26, "adx_min": 0}, "sl_atr": 1.5, "tp_atr": 4.5, "trail_atr": None, "close_on_opposite": True,
+                   "summary": "Highest profit factor, on both symbols, but only 4–7 trades a year.",
+                   "details": ["Gold 12/26, no ADX, SL 1.5 × ATR, TP 4.5 × ATR: PF 1.97 on 76 trades. EURUSD same: PF 1.52 on 139 trades.",
+                               "Tight stops hurt on daily candles (PF 1.05–1.18 at 1 × ATR)."],
+                   "evidence": "XAUUSD 12/26 no ADX: PF 1.97 (76 trades, since 2007). EURUSD: PF 1.52 (139 trades)."},
+        },
+        "improvements": [
+            "Biggest gain: run it on H4 or D1. Below H1 the spread and noise cut the edge to break-even or worse.",
+            "Use stops from ATR, not fixed pips: SL 1.5–2 × ATR with the TP 2–3 times the SL. Below 1 × ATR the SL is hit by normal noise.",
+            "On H1 and below keep the ADX filter on (25 on H1); on H4 and D1 switch it off (adx_min = 0).",
+            "It works far better on XAUUSD than on EURUSD below H4. Use EURUSD only on H4/D1.",
+        ],
+    },
 }

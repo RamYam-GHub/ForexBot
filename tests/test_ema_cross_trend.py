@@ -5,17 +5,16 @@ from app.strategies import create_strategy
 from app.strategy_stats import pick_timeframe, summarise
 
 
-def test_ema_cross_trend_orders_have_atr_stops():
+def test_ema_cross_trend_signals_follow_trend_and_use_bot_stops():
     df = synthetic_bars(3000, start=2000, freq="1h")
     s = create_strategy("ema_cross_trend")
-    o = s.generate_orders(df)
-    buys, sells = o[o.signal == 1], o[o.signal == -1]
-    assert len(buys) and len(sells)
-    c = df["close"]
-    assert (buys.sl < c[buys.index]).all() and (buys.tp > c[buys.index]).all()
-    assert (sells.sl > c[sells.index]).all() and (sells.tp < c[sells.index]).all()
-    risk = c[buys.index] - buys.sl
-    assert np.allclose(buys.tp - c[buys.index], 2 * risk)
+    assert not s.sets_own_stops and s.generate_orders(df) is None
+    sig = s.generate_signals(df)
+    assert (sig == 1).any() and (sig == -1).any()
+    from app.indicators import ema
+    t = ema(df["close"], 200)
+    assert (df["close"][sig == 1] > t[sig == 1]).all() and (df["close"][sig == -1] < t[sig == -1]).all()
+    assert create_strategy("ema_cross_trend", {"sl_atr": 1.5, "rr": 2}).params == s.params   # old params ignored
 
 
 def test_card_summary_numbers():
