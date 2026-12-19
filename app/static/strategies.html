@@ -244,7 +244,7 @@
   </section>
 </main>
 
-<script src="/static/common.js?v=19"></script>
+<script src="/static/common.js?v=20"></script>
 <script src="/static/recs.js?v=13"></script>
 <script>
 const bf = $("#botForm"), btf = $("#btForm");
@@ -431,7 +431,7 @@ function stat(k, v, cls = "", sub = "", title = "") {
 }
 function renderCards() {
   $("#stList").replaceChildren(...strategies.map(s => {
-    const adv = s.tf_advice || {}, used = bots.filter(b => b.strategy === s.name), st = STATS.items?.[s.name];
+    const adv = tfAdvice(s, STATS.symbol || statSym()).tf, used = bots.filter(b => b.strategy === s.name), st = STATS.items?.[s.name];
     const tfs = (s.timeframes || RATE_ORDER).map(t => el("span", { class: "st-tf " + (adv[t]?.rating || ""),
       title: adv[t] ? `${t}: ${adv[t].rating.toUpperCase()} — ${adv[t].summary}` : t }, t));
     const ok = st && !st.error && st.trades;
@@ -869,7 +869,7 @@ setInterval(() => refreshHeader().catch(() => {}), 5000);
 </script>
 <script>
 // members only get Pick a strategy, New bot and Backtest: the details panel script is admin-only
-if (!LIMITED) document.write('<script src="/static/strategy_guide.js?v=19"><\/script>');
+if (!LIMITED) document.write('<script src="/static/strategy_guide.js?v=20"><\/script>');
 </script>
 <script src="/static/tradeplan.js?v=21"></script>
 <script>init();</script>

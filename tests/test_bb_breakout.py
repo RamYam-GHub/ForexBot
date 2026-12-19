@@ -45,3 +45,13 @@ def test_runs_with_atr_stops_in_backtest():
                                            trail_atr=d["trail_atr"], trail_start_r=d["trail_start_r"],
                                            breakeven_r=d["breakeven_r"], close_on_opposite=True))
     assert r["stats"]["trades"] > 0
+
+
+def test_symbol_tips_override_general_tips():
+    from app.strategies import list_strategies
+    from app.strategies.base import symbol_advice
+    from app.strategy_stats import pick_timeframe
+    s = next(x for x in list_strategies() if x["name"] == "bb_breakout")
+    assert symbol_advice(s, "BTCUSD.r")[0]["M5"]["rating"] == "avoid"      # broker suffix still matches
+    assert symbol_advice(s, "XAUUSD")[0]["M5"]["rating"] == "weak"         # general tips
+    assert pick_timeframe(s, "BTCUSD")[1]["params"]["trend_ema"] == 0

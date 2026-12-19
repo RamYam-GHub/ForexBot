@@ -75,6 +75,14 @@ function pipStops(d, q, lots) {
            trail_step_pips: st ? p(d.trail_step_money || 0) : 0, risk_percent: null };
 }
 
+/** Timeframe tips for a symbol: the strategy's own tips for it if any (broker suffixes still match), else its general ones. */
+function tfAdvice(s, symbol) {
+  const sym = String(symbol || "").trim().toUpperCase();
+  for (const [k, v] of Object.entries(s?.tf_advice_by_symbol || {}))
+    if (sym.startsWith(k.toUpperCase())) return { tf: v.tf || {}, source: v.source || "", symbol: k };
+  return { tf: s?.tf_advice || {}, source: s?.tf_advice_source || "", symbol: null };
+}
+
 /** Form values with ATR stops (stop_mode "atr") converted to pip fields at an ATR of atrP pips (same rule as the
  *  server's atr_stops): SL = sl_atr x ATR, TP = rr x SL, trailing trail_atr x ATR starting at trail_start_r x SL. */
 function atrStops(d, atrP) {

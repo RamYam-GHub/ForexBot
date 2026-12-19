@@ -96,5 +96,16 @@ def list_strategies() -> list[dict]:
              "exit_at_bar_close": c.exit_at_bar_close, "bot_defaults": c.bot_defaults, "guide_hide": c.guide_hide,
              "tf_advice": ADVICE.get(c.name, {}).get("tf", {}),
              "tf_advice_source": ADVICE.get(c.name, {}).get("source", ""),
-             "improvements": ADVICE.get(c.name, {}).get("improvements", [])}
+             "improvements": ADVICE.get(c.name, {}).get("improvements", []),
+             "tf_advice_by_symbol": ADVICE.get(c.name, {}).get("by_symbol", {})}
             for c in _REGISTRY.values()]
+
+
+def symbol_advice(s: dict, symbol: str | None) -> tuple[dict, str]:
+    """(timeframe tips, source note) for a symbol: its own tips when the strategy has them (a broker suffix such
+    as BTCUSDm or BTCUSD.r still matches), otherwise the strategy's general tips."""
+    sym = (symbol or "").strip().upper()
+    for k, v in (s.get("tf_advice_by_symbol") or {}).items():
+        if sym.startswith(k.upper()):
+            return v.get("tf", {}), v.get("source", "")
+    return s.get("tf_advice") or {}, s.get("tf_advice_source", "")

@@ -177,5 +177,57 @@ ADVICE = {
             "Keep the ATR stops with break-even and trailing: breakouts win about half the time, so the winners must run.",
             "If head-fakes still hurt, require volume (vol_mult 1.5) or a tighter Squeeze (squeeze_pct 10).",
         ],
+        "by_symbol": {
+            "BTCUSD": {
+                "source": ("BTCUSD tips from backtests on Vantage MT5 history run on 20 Dec 2026: spread $17 (1,705 pips), "
+                           "0.01 lot, close-on-opposite = Yes; the same 24 settings as the general tips (bands 20 / 2.0 or 2.5, "
+                           "Squeeze on / off, 200 EMA on / off, three ATR stop sets). History: M1 ≈ 2 months, M5 ≈ 1 year, "
+                           "M15 ≈ 3 years, M30 ≈ 6 years, H1–D1 back to 2018. Ratings: Good = profit factor ≥ 1.25 over a "
+                           "decent sample · OK = 1.1–1.25 · Weak = about break-even · Avoid = lost money. Past results do "
+                           "not guarantee future ones."),
+                "tf": {
+                    "M1": {"rating": "avoid", "params": {"period": 20, "std": 2.5, "squeeze_pct": 20, "trend_ema": 200}, "atr_stops": {"sl_atr": 1.5, "rr": 3, "trail_atr": 1, "trail_start_r": 1.5, "breakeven_r": 1}, "close_on_opposite": True,
+                           "summary": "Loses on every setting: the $17 spread is too large for M1 breakouts.",
+                           "details": ["Defaults: PF 0.64 on 1,175 trades (2 months), 28% wins.",
+                                       "Best tested: PF 0.86. Use H1 or H4."],
+                           "evidence": "PF 0.61–0.86 across all 24 settings."},
+                    "M5": {"rating": "avoid", "params": {"period": 20, "std": 2.5, "squeeze_pct": 20, "trend_ema": 200}, "atr_stops": {"sl_atr": 1.5, "rr": 3, "trail_atr": 1, "trail_start_r": 1.5, "breakeven_r": 1}, "close_on_opposite": True,
+                           "summary": "Loses on every setting over a year of M5 history.",
+                           "details": ["Defaults: PF 0.84 on 1,180 trades.", "Best tested: PF 0.96."],
+                           "evidence": "PF 0.81–0.96 across all settings."},
+                    "M15": {"rating": "weak", "params": {"period": 20, "std": 2.5, "squeeze_pct": 20, "trend_ema": 200}, "atr_stops": {"sl_atr": 2, "rr": 3, "trail_atr": None, "trail_start_r": None, "breakeven_r": None}, "close_on_opposite": True,
+                            "summary": "About break-even over 3 years; only a wide stop without trailing scraped a small profit.",
+                            "details": ["Defaults: PF 0.99 on 1,231 trades.",
+                                        "Best: SL 2 × ATR, TP 3R, no trailing: PF 1.06 on 1,056 trades, 26% wins."],
+                            "evidence": "PF 0.88–1.06 (2.9 years)."},
+                    "M30": {"rating": "weak", "params": {"period": 20, "std": 2.5, "squeeze_pct": 20, "trend_ema": 200}, "atr_stops": {"sl_atr": 2, "rr": 3, "trail_atr": None, "trail_start_r": None, "breakeven_r": None}, "close_on_opposite": True,
+                            "summary": "About break-even over 6 years.",
+                            "details": ["Defaults: PF 1.02 on 1,291 trades.",
+                                        "Best: SL 2 × ATR, TP 3R, no trailing: PF 1.08 on 1,082 trades."],
+                            "evidence": "PF 0.93–1.08 (6.2 years)."},
+                    "H1": {"rating": "ok", "params": {"period": 20, "std": 2.5, "squeeze_pct": 20, "trend_ema": 200}, "atr_stops": {"sl_atr": 1.5, "rr": 3, "trail_atr": 1, "trail_start_r": 1.5, "breakeven_r": 1}, "close_on_opposite": True,
+                           "summary": "Profitable with the defaults over 9 years: steady, with many trades.",
+                           "details": ["Defaults: PF 1.23 on 906 trades since 2018, 43% wins.",
+                                       "Without the Squeeze filter: PF 1.25 on 1,475 trades, but a deeper drawdown.",
+                                       "The 2.5 bands and the 200 EMA filter matter here: 2.0 bands without filters PF ≈ 1.0."],
+                           "evidence": "PF 0.99–1.25 across settings; every top setting used 2.5 bands + 200 EMA + trailing."},
+                    "H4": {"rating": "good", "params": {"period": 20, "std": 2.5, "squeeze_pct": 20, "trend_ema": 0},
+                           "atr_stops": {"sl_atr": 1.5, "rr": 3, "trail_atr": 1, "trail_start_r": 1.5, "breakeven_r": 1}, "close_on_opposite": True,
+                           "summary": "The best BTCUSD timeframe. Here the trend filter isn't needed: the Squeeze does the filtering.",
+                           "details": ["Squeeze, no trend filter, default ATR stops: PF 1.34 on 304 trades since 2018, 47% wins, "
+                                       "with the smallest drawdown of all settings.",
+                                       "With the 200 EMA filter: also PF 1.34, but only 222 trades and a deeper drawdown.",
+                                       "Without the Squeeze the results drop to PF 0.81–1.2."],
+                           "evidence": "PF 0.81–1.34 across settings; the Squeeze + 2.5 bands + trailing were in every top result."},
+                    "D1": {"rating": "ok", "params": {"period": 20, "std": 2.5, "squeeze_pct": 0, "trend_ema": 200},
+                           "atr_stops": {"sl_atr": 1.5, "rr": 3, "trail_atr": 1, "trail_start_r": 1.5, "breakeven_r": 1}, "close_on_opposite": True,
+                           "summary": "Big winners but very few trades (about 5 a year); turn the Squeeze filter off on D1.",
+                           "details": ["Defaults (with Squeeze): PF 0.95 on only 26 trades.",
+                                       "Without the Squeeze: PF 1.83 on 47 trades, 53% wins (SL 2 × ATR without trailing: PF 2.36 on 38).",
+                                       "Small samples: treat the exact numbers with caution."],
+                           "evidence": "PF 0.60–2.36; 26–55 trades per setting over 9 years."},
+                },
+            },
+        },
     },
 }

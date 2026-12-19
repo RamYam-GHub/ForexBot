@@ -439,7 +439,7 @@
     tf(d) {
       const s = strategies.find(x => x.name === d.strategy);
       if (!s) return [warn("Unknown strategy")];
-      const A = s.tf_advice || {};
+      const TA = tfAdvice(s, d.symbol), A = TA.tf;
       const TFS = ["M1", "M5", "M15", "M30", "H1", "H4", "D1"].filter(t => !s.timeframes || s.timeframes.includes(t));
       const atr = atrPips();
       const RATING = { good: ["Good", "g-r-good"], ok: ["OK", "g-r-ok"], weak: ["Weak", "g-r-weak"], avoid: ["Avoid", "g-r-avoid"] };
@@ -449,7 +449,7 @@
         `BE +${a.atr_stops.breakeven_r ?? "–"}R · trail ${a.atr_stops.trail_atr ? a.atr_stops.trail_atr + "× ATR" : "off"}` :
         `SL ${a.sl_atr}× · TP ${a.tp_atr ?? "–"}× · trail ${a.trail_atr ? a.trail_atr + "×" : "off"}`;
       const out = [card(`${s.name}: what to change on each timeframe`,
-        el("p", { class: "g-note" }, s.tf_advice_source || "Based on backtests."),
+        el("p", { class: "g-note" }, TA.symbol ? `Tips for ${TA.symbol}. ` : "", TA.source || "Based on backtests."),
         table(["TF", "Rating", "Suggested params", "Stops (× ATR)", "In short"], TFS.map(t => {
           const a = A[t] || {};
           return { hl: t === d.timeframe, cells: [b(t), badge(a.rating), params(a.params), a.rating ? stops(a) : "–", a.summary || "Not analysed"] };

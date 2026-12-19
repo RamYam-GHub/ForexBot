@@ -16,6 +16,7 @@ import pandas as pd
 
 from app.backtest import BacktestConfig, run_backtest
 from app.strategies import create_strategy, list_strategies, strategy_class
+from app.strategies.base import symbol_advice
 
 log = logging.getLogger(__name__)
 
@@ -27,10 +28,11 @@ TF_PREF = ["H1", "H4", "M30", "D1", "M15", "M5", "M1"]
 BARS = {"M1": 20000, "M5": 50000, "M15": 40000, "M30": 30000, "H1": 25000, "H4": 10000, "D1": 3000}
 
 
-def pick_timeframe(s: dict) -> tuple[str, dict]:
-    """Best-rated timeframe from the Timeframe tips (ties: H1 first), else H1 or the strategy's first allowed."""
+def pick_timeframe(s: dict, symbol: str | None = None) -> tuple[str, dict]:
+    """Best-rated timeframe from the Timeframe tips for that symbol (ties: H1 first), else H1 or the strategy's
+    first allowed."""
     allowed = s.get("timeframes") or TF_PREF
-    adv = {tf: a for tf, a in (s.get("tf_advice") or {}).items() if tf in allowed}
+    adv = {tf: a for tf, a in symbol_advice(s, symbol)[0].items() if tf in allowed}
     if adv:
         tf = min(adv, key=lambda t: (RANK.get(adv[t].get("rating"), 9), TF_PREF.index(t) if t in TF_PREF else 9))
         return tf, adv[tf]
@@ -87,7 +89,7 @@ class StrategyStats:
         now = time.time()
 
         def outdated(n, v):  # also rebuild when the Timeframe tips now point to another timeframe or params
-            tf, adv = pick_timeframe(strats[n])
+            tf, adv = pick_timeframe(strats[n], symbol)
             return v.get("tf") != tf or v.get("params", {}) != {k: x for k, x in (adv.get("params") or {}).items()
                                                                 if k in strats[n]["default_params"]}
         with self._lock:
@@ -139,7 +141,7 @@ class StrategyStats:
         return frames[tf]
 
     def _one(self, symbol, s, info, spread, frames) -> dict:
-        tf, adv = pick_timeframe(s)
+        tf, adv = pick_timeframe(s, symbol)
         params = {k: v for k, v in (adv.get("params") or {}).items() if k in s["default_params"]}
         try:
             strat = create_strategy(s["name"], params)

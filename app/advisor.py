@@ -24,6 +24,7 @@ from app.backtest import BacktestConfig, run_backtest
 from app.ideas import RESEARCH_LOG, REFS, get_idea, ideas_for
 from app.indicators import true_range
 from app.models import TIMEFRAME_SECONDS, BotConfig, BotSettings, resolve_stops
+from app.strategies.base import symbol_advice
 from app.strategies import create_strategy, list_strategies
 
 log = logging.getLogger("advisor")
@@ -355,7 +356,7 @@ class Advisor:
             self.recs.upsert(key, **ctx, source="missed", kind="missed", **f)
 
         # 4) timeframe rating
-        adv = next((x for x in list_strategies() if x["name"] == bot.strategy), {}).get("tf_advice", {})
+        adv = symbol_advice(next((x for x in list_strategies() if x["name"] == bot.strategy), {}), bot.symbol)[0]
         rating = adv.get(bot.timeframe, {}).get("rating")
         if rating in ("avoid", "weak"):
             good = [t for t, a in adv.items() if a.get("rating") == "good"]
