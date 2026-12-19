@@ -14,6 +14,7 @@ class EmaCrossTrend(Strategy):
                    "trending; SELL on the mirror. Market order.")
     default_params = {"fast": 9, "slow": 21, "trend_ema": 200, "adx_min": 20}
     bot_defaults = {"max_positions": 1, "close_on_opposite": True}
+    guide_hide = ["sltp_calc", "size", "trail"]   # details panel: no SL/TP formula, Lots & Risk % or Trailing stop tabs
     rules = [
         "Calculates three exponential moving averages (EMA) of the candle close: fast (`fast`, 9), slow (`slow`, 21) "
         "and trend (`trend_ema`, 200), plus ADX(14).",

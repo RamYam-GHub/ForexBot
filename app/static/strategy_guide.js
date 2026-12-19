@@ -161,9 +161,14 @@
                 ["trail", "4 · Trailing stop"], ["positions", "5 · Max positions & Close on opposite"],
                 ["tf", "6 · Timeframe tips"]];
 
+  // sections a strategy hides from its details (Strategy.guide_hide): tab keys, or "sltp_calc" for the SL/TP card
+  const hidden = d => strategies.find(x => x.name === d.strategy)?.guide_hide || [];
+
   function render(d) {
+    const tabs = TABS.filter(([k]) => !hidden(d).includes(k)).map(([k, label], i) => [k, label.replace(/^\d+/, String(i + 1))]);
+    if (!tabs.some(([k]) => k === G.tab)) G.tab = "strategy";
     guide.replaceChildren(
-      el("div", { class: "g-tabs", role: "tablist" }, ...TABS.map(([k, label]) =>
+      el("div", { class: "g-tabs", role: "tablist" }, ...tabs.map(([k, label]) =>
         el("button", { type: "button", role: "tab", "aria-selected": String(G.tab === k),
                        class: G.tab === k ? "active" : "", onclick: () => { G.tab = k; localStorage.setItem("guideTab", k); render(d); } }, label))),
       ...[].concat((VIEWS[G.tab] || VIEWS[(G.tab = "strategy")])(d)));
@@ -251,7 +256,7 @@
           "A market order may fill slightly differently if the price moves while it's being sent (up to 2 pips of slippage is allowed).")));
 
       const rr = X.tpP ? (X.tpP / X.slP).toFixed(2) : null;
-      out.push(card("How SL and TP are calculated",
+      if (!hidden(d).includes("sltp_calc")) out.push(card("How SL and TP are calculated",
         formula(`pip size for ${d.symbol} = ${X.pip}\n\n` +
           `BUY :  SL = entry − ${X.slP} pips × ${X.pip}     TP = entry + ${X.tpP ?? "–"} pips × ${X.pip}\n` +
           `SELL:  SL = entry + ${X.slP} pips × ${X.pip}     TP = entry − ${X.tpP ?? "–"} pips × ${X.pip}`),

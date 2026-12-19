@@ -26,6 +26,7 @@ class Strategy(ABC):
     sets_own_stops: ClassVar[bool] = False         # True if generate_orders() supplies SL/TP prices
     exit_at_bar_close: ClassVar[bool] = False      # True: the bot closes its trades at every candle close
                                                    # (a strategy may set it per instance from a param)
+    guide_hide: ClassVar[list[str]] = []           # details-panel sections to leave out ("sltp_calc", "size", "trail")
     bot_defaults: ClassVar[dict] = {}              # bot settings the form fills in when this strategy is picked
 
     def __init__(self, **params):
@@ -92,7 +93,7 @@ def list_strategies() -> list[dict]:
     return [{"name": c.name, "description": c.description, "default_params": c.default_params,
              "rules": c.rules, "notes": c.notes, "param_info": c.param_info,
              "timeframes": c.timeframes, "sets_own_stops": c.sets_own_stops,
-             "exit_at_bar_close": c.exit_at_bar_close, "bot_defaults": c.bot_defaults,
+             "exit_at_bar_close": c.exit_at_bar_close, "bot_defaults": c.bot_defaults, "guide_hide": c.guide_hide,
              "tf_advice": ADVICE.get(c.name, {}).get("tf", {}),
              "tf_advice_source": ADVICE.get(c.name, {}).get("source", ""),
              "improvements": ADVICE.get(c.name, {}).get("improvements", [])}
