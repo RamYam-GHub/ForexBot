@@ -145,6 +145,9 @@ def _entry_fix(strategy):
         return "Raise adx_min to 25 so only strong trends trade, use the slower 12/26 pair, or move to H4."
     if strategy == "amtbl":
         return "Raise min_score to 80 so only the strongest setups trade, or limit it to one engine (engines)."
+    if strategy == "supertrend_adx":
+        return ("A whipsaw: the Supertrend flipped and flipped back. Use a wider Supertrend (st_mult 4) or a higher "
+                "timeframe (H4); keep adx_min at 20.")
     if strategy == "vwap_bot":
         return ("Price went straight through VWAP instead of bouncing (or kept stretching past the band). Trade pullback "
                 "mode on H1 only, or require a wider band (band_mult 2.5) in reversion mode.")

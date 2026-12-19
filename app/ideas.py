@@ -150,6 +150,18 @@ BY_STRATEGY = {
          "why": "London (07:00) and New York (13:00) anchored sessions made results worse on all three symbols.",
          "source": "backtest", "refs": ["own"], "change": {"params": {"session_hour": 0}}},
     ],
+    "supertrend_adx": [
+        {"id": "sta_h4", "title": "Move to H4",
+         "why": "The best timeframe in our backtests: gold PF 1.37 (323 trades since 2007), BTCUSD PF 1.29, EURUSD PF 1.09. "
+                "Below M30 it lost on every symbol.",
+         "source": "backtest", "refs": ["own"], "change": {"timeframe": "H4"}},
+        {"id": "sta_adx20", "title": "ADX threshold 20 instead of 25",
+         "why": "ADX ≥ 25 waited too long and missed the start of trends: gold H4 PF 1.13 vs 1.37, gold H1 0.88 vs 1.12.",
+         "source": "backtest", "refs": ["own", "tharp_adx"], "change": {"params": {"adx_min": 20}}},
+        {"id": "sta_mult4", "title": "Wider Supertrend (multiplier 4)",
+         "why": "Fewer whipsaws on BTCUSD: H1 PF 1.25 with multiplier 4 and break-even, vs about 1.0 with 3.",
+         "source": "backtest", "refs": ["own"], "change": {"params": {"st_mult": 4.0}}},
+    ],
 }
 
 # Research notes recorded in the recommendations log (source = research). Add new entries when
