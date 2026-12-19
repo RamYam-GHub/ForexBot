@@ -173,6 +173,8 @@ class StrategyStats:
             cfg.sl_atr, cfg.rr = float(st.get("sl_atr") or 1.5), st.get("rr")
             cfg.trail_atr, cfg.trail_start_r = st.get("trail_atr"), st.get("trail_start_r")
             cfg.breakeven_r = st.get("breakeven_r")
+            if "max_hold_bars" in st:
+                cfg.max_hold_bars = st["max_hold_bars"]
         res = run_backtest(df, strat, cfg)
         test = df.iloc[strat.min_bars:]
         years = max((test.index[-1] - test.index[0]).total_seconds() / (365.25 * 86400), 1 / 365.25)

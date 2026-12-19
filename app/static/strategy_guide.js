@@ -478,6 +478,7 @@
             f.stop_mode.value = "atr";
             for (const k of ["atr_period", "sl_atr", "rr", "trail_atr", "trail_start_r", "breakeven_r"])
               if (f[k]) f[k].value = as[k] ?? (k === "atr_period" ? 14 : "");
+            if ("max_hold_bars" in as) f.max_hold_bars.value = as.max_hold_bars ?? "";
           }
           if (a.close_on_opposite !== undefined) f.close_on_opposite.value = String(a.close_on_opposite);
           form.dispatchEvent(new Event("change"));
@@ -502,6 +503,8 @@
             { cells: ["Break-even", as.breakeven_r ? `+${as.breakeven_r}R` : "off", d.breakeven_r ? `+${d.breakeven_r}R` : "off"] },
             { cells: ["Trailing", as.trail_atr ? `${as.trail_atr} × ATR from +${as.trail_start_r}R` : "off",
                       d.stop_mode === "atr" && d.trail_atr ? `${d.trail_atr} × ATR from +${d.trail_start_r}R` : "off"] },
+            ...("max_hold_bars" in as ? [{ cells: ["Time stop", as.max_hold_bars ? `${as.max_hold_bars} candles` : "off",
+                                                    d.max_hold_bars ? `${d.max_hold_bars} candles` : "off"] }] : []),
             { cells: ["Close on opposite", a.close_on_opposite ? "Yes" : "No", d.close_on_opposite ? "Yes" : "No"] }]) : "",
           !atr && !a.own_stops && !as ? warn("Live candles unavailable, so pips can't be calculated from ATR right now.") : "",
           el("div", { class: "row" }, el("button", { type: "button", class: "primary", onclick: apply },

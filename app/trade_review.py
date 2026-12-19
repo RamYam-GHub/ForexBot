@@ -145,6 +145,12 @@ def _entry_fix(strategy):
         return "Raise adx_min to 25 so only strong trends trade, use the slower 12/26 pair, or move to H4."
     if strategy == "amtbl":
         return "Raise min_score to 80 so only the strongest setups trade, or limit it to one engine (engines)."
+    if strategy == "vwap_bot":
+        return ("Price went straight through VWAP instead of bouncing (or kept stretching past the band). Trade pullback "
+                "mode on H1 only, or require a wider band (band_mult 2.5) in reversion mode.")
+    if strategy == "rsi_reversion":
+        return ("The pullback kept going instead of bouncing. Use stricter levels (oversold 25 / overbought 75 with "
+                "RSI(14), or 5 / 95 with RSI(2)), keep the stop wide (5 × ATR), or trade H1.")
     if strategy == "turtle":
         return ("A failed breakout, which is normal for trend following (most Turtle trades are small losses). To get "
                 "fewer of them, use System 2 (entry_len 55, exit_len 20) or a higher timeframe (D1).")
@@ -160,6 +166,8 @@ def _trend_fix(strategy):
                 "the trend filter is off.")
     if strategy == "sma_cross":
         return "Set trend_ema to 200 so it only buys above / sells below the 200 EMA."
+    if strategy == "rsi_reversion":
+        return "Keep trend_len at 200 so it only buys dips above the 200 SMA and sells rallies below it."
     if strategy == "turtle":
         return "Use the longer System 2 channels (entry_len 55) so only breakouts in an established trend are taken."
     if strategy == "bb_breakout":

@@ -119,6 +119,37 @@ BY_STRATEGY = {
          "source": "backtest", "refs": ["own"],
          "change": {"timeframe": "H4", "params": {"entry_len": 20, "exit_len": 10, "skip_after_win": True}}},
     ],
+    "rsi_reversion": [
+        {"id": "rsi_h1", "title": "Move to H1",
+         "why": "The timeframe that worked on both symbols with the defaults: EURUSD PF 1.36 (252 trades), gold PF 1.15. "
+                "Below M30 the spread eats most of the edge.",
+         "source": "backtest", "refs": ["own"], "change": {"timeframe": "H1"}},
+        {"id": "rsi_14", "title": "Classic RSI(14) 30 / 70, exit at RSI 50",
+         "why": "On forex and gold it beat Connors' RSI(2): RSI(2) trades 10–20× more often and only broke even after the spread.",
+         "source": "backtest", "refs": ["own"],
+         "change": {"params": {"rsi_len": 14, "oversold": 30, "overbought": 70, "exit_ma": 0, "exit_rsi": 50}}},
+        {"id": "rsi_2_strict", "title": "RSI(2) with strict 5 / 95 levels (BTCUSD)",
+         "why": "The best BTCUSD setting: H4 PF 1.31 on 361 trades, M15 PF 1.20 on 2,090 trades.",
+         "source": "backtest", "refs": ["own"],
+         "change": {"params": {"rsi_len": 2, "oversold": 5, "overbought": 95, "exit_ma": 5, "exit_rsi": 0}}},
+        {"id": "rsi_trend", "title": "Keep the 200 SMA trend filter on",
+         "why": "Without it RSI(2) lost on every symbol and timeframe tested: buying dips in a down-trend is the classic way "
+                "mean reversion blows up.",
+         "source": "backtest", "refs": ["own"], "change": {"params": {"trend_len": 200}}},
+    ],
+    "vwap_bot": [
+        {"id": "vwap_gold_h1", "title": "Pullback mode on H1",
+         "why": "The only clearly profitable setting on gold: PF 1.13 on 2,148 trades since 2007. Lower timeframes broke "
+                "even or lost after the spread.",
+         "source": "backtest", "refs": ["own"], "change": {"timeframe": "H1", "params": {"mode": "pullback", "band_mult": 2.0}}},
+        {"id": "vwap_btc_m5", "title": "BTCUSD: reversion mode, 2.5σ bands, M5",
+         "why": "PF 1.14 on 1,398 trades over a year with a 1 × ATR stop (set SL × ATR to 1): fading big stretches back to VWAP.",
+         "source": "backtest", "refs": ["own"],
+         "change": {"timeframe": "M5", "params": {"mode": "reversion", "band_mult": 2.5}}},
+        {"id": "vwap_midnight", "title": "Keep the session at midnight UTC (session_hour 0)",
+         "why": "London (07:00) and New York (13:00) anchored sessions made results worse on all three symbols.",
+         "source": "backtest", "refs": ["own"], "change": {"params": {"session_hour": 0}}},
+    ],
 }
 
 # Research notes recorded in the recommendations log (source = research). Add new entries when

@@ -470,7 +470,7 @@ function renderCards() {
 
 // ---------------------------------------------------------------- automatic bot name
 // "XAUUSD M15 Donchian Breakout": follows Symbol / Timeframe / Strategy until you type your own name.
-const ACRONYMS = { bb: "Bollinger",  sma: "SMA", rsi: "RSI", ema: "EMA", adx: "ADX", fib: "Fib", macd: "MACD", atr: "ATR" };
+const ACRONYMS = { bb: "Bollinger", vwap: "VWAP",  sma: "SMA", rsi: "RSI", ema: "EMA", adx: "ADX", fib: "Fib", macd: "MACD", atr: "ATR" };
 const prettyStrategy = n => String(n || "").split("_").map(w => ACRONYMS[w] || (w[0] || "").toUpperCase() + w.slice(1)).join(" ");
 let nameAuto = true;
 function autoName(sym = bf.elements.symbol.value, tf = bf.elements.timeframe.value, st = bf.elements.strategy.value) {
@@ -869,7 +869,7 @@ setInterval(() => refreshHeader().catch(() => {}), 5000);
 </script>
 <script>
 // members only get Pick a strategy, New bot and Backtest: the details panel script is admin-only
-if (!LIMITED) document.write('<script src="/static/strategy_guide.js?v=20"><\/script>');
+if (!LIMITED) document.write('<script src="/static/strategy_guide.js?v=21"><\/script>');
 </script>
 <script src="/static/tradeplan.js?v=21"></script>
 <script>init();</script>
