@@ -105,6 +105,20 @@ BY_STRATEGY = {
                 "backtest it on your bot before using it.",
          "source": "research", "refs": [], "change": {"params": {"vol_mult": 1.5}}},
     ],
+    "turtle": [
+        {"id": "tur_d1_s2", "title": "Move to D1 with System 2 (55 / 20)",
+         "why": "The Turtles' own timeframe and the best results in our backtests: gold PF 1.96 (77 trades since 2007), "
+                "EURUSD PF 1.41, BTCUSD PF 4.48 (39 trades). Below H4 it was break-even or worse.",
+         "source": "backtest", "refs": ["own"],
+         "change": {"timeframe": "D1", "params": {"entry_len": 55, "exit_len": 20, "skip_after_win": False}}},
+        {"id": "tur_s2", "title": "System 2: 55-candle entry, 20-candle exit, no filter",
+         "why": "Fewer, longer trends. Best on D1 for every symbol and on H4 for EURUSD and BTCUSD; on gold H4 keep System 1.",
+         "source": "backtest", "refs": ["own"], "change": {"params": {"entry_len": 55, "exit_len": 20, "skip_after_win": False}}},
+        {"id": "tur_h4_s1", "title": "Move to H4 with the classic System 1 (20 / 10 with the filter)",
+         "why": "Profitable on both gold (PF 1.20, 409 trades) and EURUSD (PF 1.19, 1,338 trades), with many more trades than D1.",
+         "source": "backtest", "refs": ["own"],
+         "change": {"timeframe": "H4", "params": {"entry_len": 20, "exit_len": 10, "skip_after_win": True}}},
+    ],
 }
 
 # Research notes recorded in the recommendations log (source = research). Add new entries when

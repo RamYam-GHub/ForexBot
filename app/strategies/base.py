@@ -49,6 +49,15 @@ class Strategy(ABC):
         entry price; NaN = no limit). Return None to use the bot's SL/TP pips."""
         return None
 
+    def generate_exits(self, df: pd.DataFrame) -> pd.Series | None:
+        """Optional exit rule, checked at each candle close: +1 = close BUY trades, -1 = close SELL trades,
+        2 = close both, 0 = nothing. None = the strategy has no exit rule (only SL / TP / trailing / opposite)."""
+        return None
+
+    @property
+    def has_exits(self) -> bool:
+        return type(self).generate_exits is not Strategy.generate_exits
+
     def plan_stops(self, df: pd.DataFrame) -> dict | None:
         """Optional, for strategies with their own stops: SL / TP distances (price units) a trade entered now
         would get, plus a short "how" text, for the New bot form's trade plan. None = can't say in advance."""
@@ -94,6 +103,7 @@ def list_strategies() -> list[dict]:
              "rules": c.rules, "notes": c.notes, "param_info": c.param_info,
              "timeframes": c.timeframes, "sets_own_stops": c.sets_own_stops,
              "exit_at_bar_close": c.exit_at_bar_close, "bot_defaults": c.bot_defaults, "guide_hide": c.guide_hide,
+             "has_exits": c.generate_exits is not Strategy.generate_exits,
              "tf_advice": ADVICE.get(c.name, {}).get("tf", {}),
              "tf_advice_source": ADVICE.get(c.name, {}).get("source", ""),
              "improvements": ADVICE.get(c.name, {}).get("improvements", []),

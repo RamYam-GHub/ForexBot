@@ -960,3 +960,30 @@ def test_engine_opens_trade_with_atr_stops(tmp_path, monkeypatch):
     a = float(atr(broker.get_bars("EURUSD", "M15", 100), 14).iloc[-1])
     assert abs(abs(p.open_price - p.sl) - 1.5 * a) < 2 * broker.symbol_info("EURUSD").point
     assert abs(abs(p.tp - p.open_price) - 3.0 * a) < 3 * broker.symbol_info("EURUSD").point
+
+
+class ExitLongs(AlwaysBuy):
+    name = "exit_longs_test"
+
+    def generate_signals(self, df):
+        return pd.Series(0, index=df.index, dtype=int)
+
+    def generate_exits(self, df):
+        return pd.Series(1, index=df.index, dtype=int)
+
+
+def test_engine_closes_trades_on_the_strategy_exit_rule(tmp_path, monkeypatch):
+    from app.strategies import base
+    monkeypatch.setitem(base._REGISTRY, "always_buy_test", AlwaysBuy)
+    monkeypatch.setitem(base._REGISTRY, "exit_longs_test", ExitLongs)
+    broker = PaperBroker(spread_pips=0.0)
+    store = BotStore(tmp_path / "bots.json")
+    engine = TradingEngine(broker, store, Settings("paper", None, "", "", None, "", 1, tmp_path, 50, 5), FakeNotifier())
+    bot = store.create(BotSettings(strategy="always_buy_test", timeframe="M15", sl_pips=50))
+    engine._last_bar[bot.id] = pd.Timestamp(0, tz="UTC")
+    engine.process_bot(bot)
+    assert len(broker.positions(magic=bot.magic)) == 1
+    bot = store.update(bot.id, BotSettings(**{**bot.model_dump(include=set(BotSettings.model_fields)), "strategy": "exit_longs_test"}))
+    engine._last_bar[bot.id] = pd.Timestamp(0, tz="UTC")       # a new candle has closed
+    engine.process_bot(bot)
+    assert broker.positions(magic=bot.magic) == []

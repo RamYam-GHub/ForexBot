@@ -66,6 +66,8 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, cfg: BacktestConfig) -> d
         lv_max = orders["max_entry"].to_numpy() if "max_entry" in orders else np.full(len(df), np.nan)
     else:
         signals = strategy.generate_signals(df).to_numpy()
+    ex = strategy.generate_exits(df)              # the strategy's own exit rule (e.g. Donchian exit channel)
+    exits = ex.to_numpy() if ex is not None else None
     skipped = 0
     at_close = strategy.exit_at_bar_close
     if cfg.stop_mode == "money":
@@ -135,6 +137,11 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, cfg: BacktestConfig) -> d
 
     for i in range(1, len(df)):
         sig = signals[i - 1]
+        # 0) the strategy's exit rule fired at the previous close: exit at this bar's open (before any new entry)
+        if pos is not None and exits is not None:
+            e = exits[i - 1]
+            if e == 2 or (e == 1 and pos["side"] == Side.BUY) or (e == -1 and pos["side"] == Side.SELL):
+                close(i, o[i] if pos["side"] == Side.BUY else o[i] + spread, "exit rule")
         # 1) act on previous bar's signal at this bar's open
         if sig != 0 and not in_hours(window, times[i]):
             sig = 0                     # outside trading hours: no new entries (open trades are kept)

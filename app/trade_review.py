@@ -145,6 +145,9 @@ def _entry_fix(strategy):
         return "Raise adx_min to 25 so only strong trends trade, use the slower 12/26 pair, or move to H4."
     if strategy == "amtbl":
         return "Raise min_score to 80 so only the strongest setups trade, or limit it to one engine (engines)."
+    if strategy == "turtle":
+        return ("A failed breakout, which is normal for trend following (most Turtle trades are small losses). To get "
+                "fewer of them, use System 2 (entry_len 55, exit_len 20) or a higher timeframe (D1).")
     if strategy == "bb_breakout":
         return ("A head-fake breakout: require a Squeeze (squeeze_pct 20, or 10 for a tighter one), confirm with volume "
                 "(vol_mult 1.5), or use wider bands (std 2.5) so only stronger pushes count.")
@@ -157,6 +160,8 @@ def _trend_fix(strategy):
                 "the trend filter is off.")
     if strategy == "sma_cross":
         return "Set trend_ema to 200 so it only buys above / sells below the 200 EMA."
+    if strategy == "turtle":
+        return "Use the longer System 2 channels (entry_len 55) so only breakouts in an established trend are taken."
     if strategy == "bb_breakout":
         return "Set trend_ema to 200 so it only takes breakouts in the direction of the 200 EMA."
     if strategy == "amtbl":

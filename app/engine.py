@@ -256,6 +256,8 @@ class TradingEngine:
         slot = int(time.time() // run) if run else None
         new_bar = self._last_bar.get(bot.id) != last_closed
         self._last_bar[bot.id] = last_closed
+        if new_bar and strategy.has_exits:
+            self._strategy_exits(bot, strategy, df)
         if not seen_before:
             self._last_run[bot.id] = slot
             return  # first look after (re)start: don't act on a bar that closed before we were watching
@@ -313,6 +315,18 @@ class TradingEngine:
                        last_closed, close_px)
             return
         self.open_trade(bot, side, info, levels)
+
+    def _strategy_exits(self, bot: BotConfig, strategy, df: pd.DataFrame) -> None:
+        """The strategy's own exit rule at a candle close (e.g. price closed beyond the Donchian exit channel)."""
+        ex = strategy.generate_exits(df)
+        e = int(ex.iloc[-1]) if ex is not None and len(ex) else 0
+        if not e:
+            return
+        for p in self.broker.positions(bot.symbol, bot.magic):
+            if e == 2 or (e == 1 and p.side == Side.BUY) or (e == -1 and p.side == Side.SELL):
+                r = self._close(p, "strategy exit")
+                self._event("info" if r.ok else "error",
+                            f"Exit rule ({bot.strategy}) at the {df.index[-1]} close: closing #{p.ticket} -> {r.message}", bot)
 
     def _forming_bar(self, bot: BotConfig, df: pd.DataFrame, last_closed) -> pd.DataFrame | None:
         """The still-forming candle as a 1-row frame (from the broker, else built from the live price)."""
