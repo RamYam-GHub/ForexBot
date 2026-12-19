@@ -28,6 +28,7 @@ from app.news import News
 from app.orderflow import Binance, binance_pair, gold_pair
 from app.notifier import TelegramNotifier, esc
 from app.storage import BotStore
+from app.strategy_stats import StrategyStats
 from app.app_settings import AppSettings
 from app.telegram_commands import TelegramCommandHandler
 from app.trailing import compute_trailing_sl
@@ -264,6 +265,12 @@ def events_clear():
 @app.get("/api/strategies", dependencies=[api])
 def strategies():
     return list_strategies()
+
+
+@app.get("/api/strategies/stats", dependencies=[api])
+def strategies_stats(symbol: str = "XAUUSD", refresh: bool = False):
+    """Card numbers for every strategy from a reference backtest on `symbol` (built in the background, cached 6 h)."""
+    return strategy_stats.get(symbol, refresh)
 
 
 # ---------- bots ----------
@@ -580,6 +587,7 @@ def _parse_date(s: str) -> datetime:
 
 # ------------------------------------------------------------------ economic calendar
 news = News(settings.data_dir, broker)
+strategy_stats = StrategyStats(settings.data_dir, broker)
 binance = Binance()
 
 

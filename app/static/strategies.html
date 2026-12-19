@@ -23,14 +23,42 @@
   .st-card .st-name { font:600 14px var(--mono); display:flex; align-items:center; gap:8px; }
   .st-card .st-name .check { margin-left:auto; color:var(--accent); visibility:hidden; }
   .st-card.active .st-name .check { visibility:visible; }
-  .st-card .st-desc { color:var(--muted); font-size:12.5px; line-height:1.45; }
+  .st-card { background:linear-gradient(165deg,#221a3a 0%,#120e22 70%); border-color:#2d2547; color:#e6e1f5; border-radius:14px; gap:8px; }
+  .st-card:hover { background:linear-gradient(165deg,#2a2047 0%,#17112b 70%); border-color:#5b4a8f; }
+  .st-card.active { background:linear-gradient(165deg,#2a2047 0%,#17112b 70%); border-color:#a78bfa; box-shadow:0 0 0 1px #a78bfa, 0 6px 18px rgba(109,76,206,.25); }
+  .st-card:focus-visible { outline:2px solid #a78bfa; outline-offset:2px; }
+  .st-card .st-name { font:700 17px var(--sans, system-ui); color:#fff; }
+  .st-card .st-name .check { color:#c4b5fd; font:600 11.5px var(--mono); }
+  .st-top { display:flex; align-items:center; gap:8px; font-size:12px; color:#a59cc4; }
+  .st-tag { font:700 11px var(--mono); padding:1px 7px; border-radius:6px; background:#33295a; color:#d9ccff; }
+  .st-ret { margin-left:auto; font:700 12px var(--mono); padding:2px 8px; border-radius:7px; background:#1f3a2a; color:#56d364; }
+  .st-ret.neg { background:#3d1f24; color:#ff7b72; }
+  .st-spark { position:relative; height:74px; margin:0 -4px; }
+  .st-spark svg { width:100%; height:100%; display:block; overflow:visible; }
+  .st-spark .lbl { position:absolute; top:4px; padding:1px 7px; border-radius:6px; background:#0d0a18; border:1px solid #4b3d78;
+                   color:#e6e1f5; font:600 11px var(--mono); white-space:nowrap; pointer-events:none; transform:translateX(-50%); }
+  .st-spark .empty { display:flex; height:100%; align-items:center; justify-content:center; color:#8a80a8; font-size:12px; }
+  .st-chips { display:flex; flex-wrap:wrap; gap:5px; }
+  .st-chip { font-size:11.5px; padding:1px 8px; border-radius:6px; border:1px solid #3d3263; color:#cfc6ea; background:#1a1430; }
+  .st-stats { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px 10px; }
+  .st-stat { display:flex; flex-direction:column; min-width:0; }
+  .st-stat .k { font-size:11px; color:#8f86ad; white-space:nowrap; }
+  .st-stat .v { font:700 15px var(--mono); color:#f2eeff; white-space:nowrap; }
+  .st-stat .v small { font:500 11px var(--mono); color:#a59cc4; margin-left:3px; }
+  .st-stat .v.pos { color:#56d364; } .st-stat .v.neg { color:#ff7b72; }
+  .st-foot { display:flex; align-items:center; gap:8px; font-size:12px; color:#a59cc4; border-top:1px solid #2d2547; padding-top:8px; }
+  .st-foot .run { margin-left:auto; font:600 12.5px var(--sans, system-ui); padding:4px 14px; border-radius:8px; background:#e9e3ff; color:#2a1d57; }
+  .st-card.active .st-foot .run { background:#a78bfa; color:#140d2b; }
+  .st-src { font-size:11px; color:#8a80a8; line-height:1.4; }
+  .st-tools { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:-4px 0 10px; font-size:12.5px; color:var(--muted); }
+  .st-tools select { width:auto; }
   .st-tfs { display:flex; flex-wrap:wrap; gap:3px; margin-top:2px; }
-  .st-tf { font-size:11px; padding:0 6px; line-height:18px; border-radius:2em; border:1px solid var(--line); color:var(--muted); }
+  .st-tf { font-size:11px; padding:0 6px; line-height:18px; border-radius:2em; border:1px solid #3d3263; color:#8f86ad; }
   .st-tf.good { color:#1a7f37; background:#dafbe1; border-color:#4ac26b; }
   .st-tf.ok { color:#0969da; background:#ddf4ff; border-color:#54aeff; }
   .st-tf.weak { color:#9a6700; background:#fff8c5; border-color:#d4a72c; }
   .st-tf.avoid { color:#d1242f; background:#ffebe9; border-color:#ff8182; text-decoration:line-through; }
-  .st-meta { display:flex; gap:6px; flex-wrap:wrap; font-size:11.5px; color:var(--muted); }
+  .st-meta { display:flex; gap:6px; flex-wrap:wrap; font-size:11.5px; color:#a59cc4; }
   .st-meta .badge { font-size:11px; line-height:18px; }
   #guide { margin-top:0; border-top:none; padding-top:0; }
   h2 .crumbsel { font:600 13px var(--mono); color:var(--accent); }
@@ -60,6 +88,12 @@
 <main>
   <section id="sec-pick">
     <h2>Strategies <span class="muted">· pick one to see how it trades, create a bot and backtest it</span></h2>
+    <div class="st-tools">
+      <label style="display:flex;align-items:center;gap:6px;margin:0">Card results on
+        <select id="statSym" title="Symbol the card backtests run on"><option>XAUUSD</option><option>EURUSD</option><option>GBPUSD</option><option>USDJPY</option><option>BTCUSD</option></select></label>
+      <button type="button" class="secondary" id="statRefresh" title="Run the card backtests again now">↻ Refresh</button>
+      <span id="statNote"></span>
+    </div>
     <div id="stList" class="st-grid"><span class="muted">Loading…</span></div>
   </section>
 
@@ -282,22 +316,93 @@ function leaveEditFor(name) {            // picking another strategy while editi
   const b = editingId && bots.find(x => x.id === editingId);
   if (b && b.strategy !== name) $("#cancelEdit").click();
 }
+let STATS = { items: {} }, statTimer = null;
+const TF_WORD = { M1: "1 minute", M5: "5 minute", M15: "15 minute", M30: "30 minute", H1: "Hourly", H4: "4 hour", D1: "Daily" };
+const statSym = () => $("#statSym").value;
+async function loadStats(refresh = false) {
+  clearTimeout(statTimer);
+  try {
+    STATS = await api(`/api/strategies/stats?symbol=${encodeURIComponent(statSym())}${refresh ? "&refresh=true" : ""}`);
+  } catch (e) { STATS = { items: {}, error: e.message }; }
+  const n = Object.keys(STATS.items || {}).length;
+  $("#statNote").textContent = STATS.error ? "Card results unavailable: " + STATS.error
+    : (STATS.building ? `Running the card backtests… (${n}/${strategies.length} done) · ` : "") +
+      `Each card: backtest on ${STATS.symbol || statSym()}, best-rated timeframe from the Timeframe tips, $${(STATS.start_balance || 10000).toLocaleString()} start, ${STATS.risk_pct || 1}% risk per trade, live spread. Past results don't guarantee future ones.`;
+  renderCards();
+  if (STATS.building) statTimer = setTimeout(() => loadStats(), 4000);
+}
+const pct = (v, d = 1) => v == null ? "—" : (v > 0 ? "+" : "") + v.toFixed(d) + "%";
+const sgn = v => v == null ? "" : v > 0 ? "pos" : v < 0 ? "neg" : "";
+function yrs(y) { return y >= 1 ? `${+y.toFixed(1)} yr` : `${Math.max(1, Math.round(y * 12))} mo`; }
+function spark(st) {
+  const box = el("div", { class: "st-spark" });
+  const ys = st?.curve;
+  if (!ys || ys.length < 2) { box.append(el("div", { class: "empty" }, st?.error ? "No result: " + st.error : st ? "No trades in the test" : "Running backtest…")); return box; }
+  const W = 300, H = 74, P = 4, lo = Math.min(...ys), hi = Math.max(...ys), sp = hi - lo || 1;
+  const X = i => P + i * (W - 2 * P) / (ys.length - 1), Y = v => H - 6 - (v - lo) / sp * (H - 22);
+  const pts = ys.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`);
+  const up = ys[ys.length - 1] >= ys[0], line = up ? "#c4b5fd" : "#ff9b94", id = "g" + Math.random().toString(36).slice(2, 8);
+  const NS = "http://www.w3.org/2000/svg";
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
+    <defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${up ? "#8b5cf6" : "#f85149"}" stop-opacity=".45"/><stop offset="1" stop-color="${up ? "#8b5cf6" : "#f85149"}" stop-opacity="0"/></linearGradient></defs>
+    <line x1="${P}" x2="${W - P}" y1="${Y(ys[0]).toFixed(1)}" y2="${Y(ys[0]).toFixed(1)}" stroke="#4b3d78" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>
+    <polygon points="${X(0)},${H} ${pts.join(" ")} ${X(ys.length - 1)},${H}" fill="url(#${id})"/>
+    <polyline points="${pts.join(" ")}" fill="none" stroke="${line}" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>
+    <line class="hx" y1="0" y2="${H}" stroke="#a59cc4" stroke-dasharray="2 3" vector-effect="non-scaling-stroke" visibility="hidden"/>
+  </svg>`;
+  const lbl = el("span", { class: "lbl" }, `${yrs(st.years)} · ${pct(st.return_pct)}`);
+  const rest = () => { lbl.style.left = "50%"; lbl.textContent = `${yrs(st.years)} · ${pct(st.return_pct)}`; box.querySelector(".hx").setAttribute("visibility", "hidden"); };
+  box.append(lbl); rest();
+  const svg = box.querySelector("svg");
+  svg.addEventListener("mousemove", e => {
+    const r = svg.getBoundingClientRect(), f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+    const i = Math.round(f * (ys.length - 1)), hx = box.querySelector(".hx");
+    hx.setAttribute("x1", X(i)); hx.setAttribute("x2", X(i)); hx.setAttribute("visibility", "visible");
+    lbl.style.left = Math.min(80, Math.max(20, f * 100)) + "%";
+    lbl.textContent = `$${ys[i].toLocaleString(undefined, { maximumFractionDigits: 0 })} · ${pct(100 * (ys[i] / ys[0] - 1))}`;
+  });
+  svg.addEventListener("mouseleave", rest);
+  return box;
+}
+function stat(k, v, cls = "", sub = "", title = "") {
+  return el("span", { class: "st-stat", title }, el("span", { class: "k" }, k), el("span", { class: "v " + cls }, v, sub ? el("small", {}, sub) : ""));
+}
 function renderCards() {
   $("#stList").replaceChildren(...strategies.map(s => {
-    const adv = s.tf_advice || {}, used = bots.filter(b => b.strategy === s.name);
+    const adv = s.tf_advice || {}, used = bots.filter(b => b.strategy === s.name), st = STATS.items?.[s.name];
     const tfs = (s.timeframes || RATE_ORDER).map(t => el("span", { class: "st-tf " + (adv[t]?.rating || ""),
       title: adv[t] ? `${t}: ${adv[t].rating.toUpperCase()} — ${adv[t].summary}` : t }, t));
-    return el("button", { type: "button", class: "st-card" + (s.name === current ? " active" : ""), "aria-pressed": String(s.name === current),
-                          onclick: () => { leaveEditFor(s.name); selectStrategy(s.name); $("#sec-new").scrollIntoView({ behavior: "smooth" }); } },
-      el("span", { class: "st-name" }, s.name, el("span", { class: "check" }, "✓ selected")),
-      el("span", { class: "st-desc" }, s.description),
+    const ok = st && !st.error && st.trades;
+    const pick = () => { leaveEditFor(s.name); selectStrategy(s.name); $("#sec-new").scrollIntoView({ behavior: "smooth" }); };
+    return el("div", { class: "st-card" + (s.name === current ? " active" : ""), role: "button", tabindex: "0", "aria-pressed": String(s.name === current),
+                       onclick: pick, onkeydown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } } },
+      el("span", { class: "st-top" },
+        el("span", { class: "st-tag", title: "Timeframe the card backtest ran on" }, st?.tf || "—"),
+        el("span", { title: st?.period ? `Tested ${st.period[0]} → ${st.period[1]} (UTC), spread ${st.spread_pips} pips` : "" },
+           `${STATS.symbol || statSym()} · ${TF_WORD[st?.tf] || "…"}`),
+        ok ? el("span", { class: "st-ret " + (st.return_pct < 0 ? "neg" : ""), title: "Total return of the card backtest" }, pct(st.return_pct)) : ""),
+      spark(st),
+      el("span", { class: "st-name" }, prettyStrategy(s.name), el("span", { class: "check" }, "✓ selected")),
+      el("span", { class: "st-chips" },
+        el("span", { class: "st-chip" }, "Market order"),
+        s.sets_own_stops ? el("span", { class: "st-chip" }, "Sets its own SL/TP") : "",
+        s.money_stops ? el("span", { class: "st-chip" }, "SL & trailing in $") : "",
+        s.exit_at_bar_close ? el("span", { class: "st-chip" }, "Exits at candle close") : "",
+        s.timeframes ? el("span", { class: "st-chip" }, s.timeframes.join("/") + " only") : ""),
+      el("span", { class: "st-stats" },
+        stat("Today", ok ? pct(st.today_pct, 2) : "—", ok ? sgn(st.today_pct) : "", ok ? `${st.today_trades} tr` : "", "Return of the backtest trades that closed today (UTC)"),
+        stat("Annual", ok ? pct(st.annual_pct, 2) : "—", ok ? sgn(st.annual_pct) : "", "", "Compound yearly return over the test period" + (st?.years < 1 ? " (annualised from less than a year)" : "")),
+        stat("Return", ok ? pct(st.return_pct) : "—", ok ? sgn(st.return_pct) : "", "", "Total return over the test period"),
+        stat("Win rate", ok ? st.win_rate_pct.toFixed(1) + "%" : "—", "", ok ? `${st.wins}W/${st.losses}L` : "", "Winning trades, with wins / losses"),
+        stat("P&L ratio", ok && st.pl_ratio != null ? st.pl_ratio.toFixed(2) : "—", "", "", "Average winning trade ÷ average losing trade ($)"),
+        stat("Profit factor", ok && st.profit_factor != null ? st.profit_factor.toFixed(2) : "—", ok && st.profit_factor != null ? (st.profit_factor >= 1 ? "pos" : "neg") : "", "", "Gross profit ÷ gross loss (above 1 = profitable)"),
+        stat("Trades", ok ? String(st.trades) : "—", "", ok ? `${st.buys}B/${st.sells}S` : "", "Number of trades, buys / sells"),
+        stat("Max DD", ok && st.max_dd_pct != null ? "−" + st.max_dd_pct.toFixed(1) + "%" : "—", ok ? "neg" : "", "", "Largest fall from a balance peak"),
+        stat("Bots", String(used.length), "", used.length ? `${used.filter(b => b.enabled).length} on` : "", "Your bots on this strategy, and how many are running")),
       el("span", { class: "st-tfs", title: "Timeframe ratings from the backtests (see Timeframe tips)" }, ...tfs),
-      el("span", { class: "st-meta" },
-        s.sets_own_stops ? el("span", { class: "badge" }, "sets its own SL/TP") : "",
-        s.money_stops ? el("span", { class: "badge" }, "SL & trailing in $") : "",
-        s.exit_at_bar_close ? el("span", { class: "badge" }, "exits at candle close") : "",
-        s.timeframes ? el("span", { class: "badge" }, s.timeframes.join("/") + " only") : "",
-        el("span", {}, used.length ? `${used.length} bot${used.length > 1 ? "s" : ""} (${used.filter(b => b.enabled).length} running)` : "no bots yet")));
+      el("span", { class: "st-foot" },
+        el("a", { href: "/", onclick: e => e.stopPropagation(), style: "color:#c4b5fd" }, "↗ Dashboard"),
+        el("span", { class: "run" }, s.name === current ? "✓ Selected" : "Use ▸")));
   }));
 }
 
@@ -680,6 +785,7 @@ async function init() {
   try {
     await loadStrategies();
     bots = await api("/api/bots").catch(() => []);
+    loadStats();
   } catch (e) { $("#stList").replaceChildren(el("span", { class: "neg" }, "Could not load strategies: " + e.message)); return; }
   document.querySelectorAll(".strategySelect").forEach(sel =>
     sel.replaceChildren(...strategies.map(s => el("option", { value: s.name, title: s.description }, s.name))));
@@ -689,6 +795,9 @@ async function init() {
   window.StrategyGuide?.refresh();
 }
 window.onApiKeyChange = () => init();
+$("#statSym").value = localStorage.getItem("mk.statSym") || "XAUUSD";
+$("#statSym").onchange = () => { localStorage.setItem("mk.statSym", statSym()); loadStats(); };
+$("#statRefresh").onclick = () => loadStats(true);
 setInterval(() => refreshHeader().catch(() => {}), 5000);
 </script>
 <script>
