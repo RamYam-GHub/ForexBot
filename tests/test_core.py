@@ -910,3 +910,53 @@ def test_run_every_checks_forming_candle_once_per_interval(tmp_path, monkeypatch
     assert eng.intrabar_secs(bot) == 60
     assert eng.intrabar_secs(BotSettings(timeframe="M1", run_every="M5")) is None   # longer than the candle: candle close
     assert eng.intrabar_secs(BotSettings(timeframe="M15")) is None
+
+
+def test_backtest_atr_stops_breakeven_then_trailing():
+    """ATR stop mode: SL 1.5 ATR, TP 2R, break-even at 1R, 1-ATR trailing from 1.5R off the best price."""
+    from app.backtest import BacktestConfig, run_backtest
+
+    class BuyOnce(AlwaysBuy):
+        name = "buy_once_test"
+
+        def generate_signals(self, df):
+            s = pd.Series(0, index=df.index)
+            s.iloc[40] = 1
+            return s
+
+    # flat candles of range 1 (ATR = 1), then a steady rise of 0.5 per candle, then a drop
+    closes = [100.0] * 41 + [100 + 0.5 * k for k in range(1, 9)] + [103.0, 101.0, 99.0]
+    idx = pd.date_range("2026-01-01", periods=len(closes), freq="1h", tz="UTC")
+    c = pd.Series(closes, index=idx)
+    df = pd.DataFrame({"open": c.shift(1).fillna(c), "high": c + 0.5, "low": c - 0.5, "close": c, "volume": 1})
+    df["high"] = df[["open", "close"]].max(axis=1) + 0.5
+    df["low"] = df[["open", "close"]].min(axis=1) - 0.5
+    cfg = BacktestConfig(pip=0.01, spread_pips=0, lots=0.01, pip_value_per_lot=1, close_on_opposite=False,
+                         stop_mode="atr", atr_period=14, sl_atr=1.5, rr=None, trail_atr=1.0, trail_start_r=1.5,
+                         breakeven_r=1.0)
+    t = run_backtest(df, BuyOnce(), cfg)["trades"][0]
+    entry, risk = t["entry"], t["entry"] - t["sl0"]
+    assert abs(risk - 1.5) < 0.05                       # SL = 1.5 x ATR(14) of the signal candle
+    best = df["high"].iloc[41:].max()
+    assert t["sl"] > entry                               # moved past break-even by the trailing stop
+    from app.indicators import atr
+    a = atr(df, 14).iloc[41:].max()
+    assert 1.0 <= best - t["sl"] <= a + 0.01              # 1 ATR (that bar's ATR) behind the highest high
+    assert t["reason"] == "sl" and t["exit"] > entry     # stopped out in profit when price fell
+
+
+def test_engine_opens_trade_with_atr_stops(tmp_path, monkeypatch):
+    from app.indicators import atr
+    from app.strategies import base
+    monkeypatch.setitem(base._REGISTRY, "always_buy_test", AlwaysBuy)
+    broker = PaperBroker(spread_pips=0.0)
+    store = BotStore(tmp_path / "bots.json")
+    engine = TradingEngine(broker, store, Settings("paper", None, "", "", None, "", 1, tmp_path, 50, 5), FakeNotifier())
+    bot = store.create(BotSettings(strategy="always_buy_test", stop_mode="atr", sl_atr=1.5, rr=2.0, trail_atr=1.0,
+                                   trail_start_r=1.5, breakeven_r=1.0, timeframe="M15"))
+    engine._last_bar[bot.id] = pd.Timestamp(0, tz="UTC")
+    engine.process_bot(bot)
+    p = broker.positions(magic=bot.magic)[0]
+    a = float(atr(broker.get_bars("EURUSD", "M15", 100), 14).iloc[-1])
+    assert abs(abs(p.open_price - p.sl) - 1.5 * a) < 2 * broker.symbol_info("EURUSD").point
+    assert abs(abs(p.tp - p.open_price) - 3.0 * a) < 3 * broker.symbol_info("EURUSD").point

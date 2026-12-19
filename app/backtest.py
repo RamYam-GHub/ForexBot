@@ -38,7 +38,11 @@ class BacktestConfig:
     trade_hours: str | None = None       # entries only inside this UTC window
     max_hold_bars: int | None = None     # time stop
     breakeven_r: float | None = None     # SL to entry once profit >= r x initial risk
-    stop_mode: str = "pips"              # "money": use the $ fields below instead of the pip fields
+    stop_mode: str = "pips"              # "money": use the $ fields below; "atr": SL / TP / trailing from ATR
+    atr_period: int = 14                 # ATR stops: ATR length
+    sl_atr: float = 1.5                  # ATR stops: SL = sl_atr x ATR of the signal candle
+    rr: float | None = 2.0               # ATR stops: TP = rr x the SL distance (None = no TP)
+    trail_start_r: float | None = 1.5    # ATR stops: trail_atr x ATR trailing starts at this many R (None = off)
     sl_money: float = 5.0
     tp_money: float | None = None
     trail_start_money: float | None = None
@@ -72,10 +76,17 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, cfg: BacktestConfig) -> d
     spread, pip = cfg.spread_pips * cfg.pip, cfg.pip
     trades: list[dict] = []
     pos = None  # dict(side, entry, sl, tp, time)
-    A = atr(df, 14).to_numpy() if cfg.trail_atr else None
+    atr_mode = cfg.stop_mode == "atr"
+    AA = atr(df, cfg.atr_period).to_numpy() if atr_mode else None
+    A = atr(df, 14).to_numpy() if cfg.trail_atr and not atr_mode else None
 
     def trail_at(i):
-        """(distance, activation, step) in price for bar i, or None: ATR trailing uses that bar's ATR(14)."""
+        """(distance, activation, step) in price for bar i, or None: ATR trailing uses that bar's ATR(14).
+        ATR stops: trail_atr x ATR(atr_period), starting at trail_start_r x the trade's initial risk."""
+        if atr_mode:
+            if not cfg.trail_atr or cfg.trail_start_r is None or np.isnan(AA[i]):
+                return None
+            return cfg.trail_atr * AA[i], cfg.trail_start_r * pos["risk"], ATR_TRAIL_STEP * AA[i]
         if A is not None:
             if np.isnan(A[i]):
                 return None
@@ -147,6 +158,12 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, cfg: BacktestConfig) -> d
                                "risk": abs(entry - sl_px), "tp": None if np.isnan(tp_px) else tp_px,
                                "extra": {k: (v.item() if hasattr(v, "item") else v) for k in extra_cols
                                          if (v := orders[k].iloc[i - 1]) == v and v != ""}}
+                elif atr_mode:
+                    a = AA[i - 1]                     # ATR of the signal candle (known when the order is sent)
+                    if a == a and a > 0:
+                        d = cfg.sl_atr * a
+                        pos = {"side": side, "entry": entry, "time": times[i], "i0": i, "risk": d,
+                               "sl": entry - s * d, "tp": entry + s * cfg.rr * d if cfg.rr else None}
                 else:
                     pos = {"side": side, "entry": entry, "time": times[i], "i0": i, "risk": cfg.sl_pips * pip,
                            "sl": entry - s * cfg.sl_pips * pip,
@@ -187,9 +204,10 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, cfg: BacktestConfig) -> d
                               cfg.breakeven_r, buffer=0.1 * pip)
             if be is not None:
                 pos["sl"] = be
-        # 4) trailing on bar close
+        # 4) trailing on bar close (ATR stops: from the bar's best price, i.e. the highest high / lowest low)
         if trail_at(i):
-            new_sl = compute_trailing_sl(pos["side"], pos["entry"], exit_px, pos["sl"], *trail_at(i))
+            ref = (h[i] if pos["side"] == Side.BUY else l[i] + spread) if atr_mode else exit_px
+            new_sl = compute_trailing_sl(pos["side"], pos["entry"], ref, pos["sl"], *trail_at(i))
             if new_sl is not None:
                 pos["sl"] = new_sl
 

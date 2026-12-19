@@ -261,7 +261,10 @@ class Advisor:
                              pip_value_per_lot=info.pip_value_per_lot or 10, lots=s.get("lots") or 0.01,
                              close_on_opposite=s.get("close_on_opposite", True), trade_hours=s.get("trade_hours"),
                              max_hold_bars=s.get("max_hold_bars"), breakeven_r=s.get("breakeven_r"),
-                             trail_atr=s.get("trail_atr"), trail_atr_start=s.get("trail_atr_start", 1.0))
+                             trail_atr=s.get("trail_atr"), trail_atr_start=s.get("trail_atr_start", 1.0),
+                             stop_mode="atr" if s.get("stop_mode") == "atr" else "pips",
+                             atr_period=s.get("atr_period") or 14, sl_atr=s.get("sl_atr") or 1.5,
+                             rr=s.get("rr"), trail_start_r=s.get("trail_start_r"))
         r = run_backtest(df, strat, cfg)
         st = r["stats"]
         return {"trades": st.get("trades", 0), "profit_factor": st.get("profit_factor"), "net_pips": st.get("net_pips", 0),

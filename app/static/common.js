@@ -49,6 +49,10 @@ function istHours(spec) {
 /** Short SL / TP / trailing text for a bot, in pips or in $ (stop_mode "money"). */
 function stopsText(b) {
   const n = v => +Number(v).toFixed(2);
+  if (b.stop_mode === "atr")
+    return `SL ${n(b.sl_atr)}×ATR(${b.atr_period || 14}) / TP ${b.rr ? "1:" + n(b.rr) : "–"}` +
+      (b.breakeven_r ? ` / BE +${n(b.breakeven_r)}R` : "") +
+      ` / trail ${b.trail_atr && b.trail_start_r != null ? n(b.trail_atr) + "×ATR from +" + n(b.trail_start_r) + "R" : "–"}`;
   if (b.trail_atr) {
     const base = stopsText({ ...b, trail_atr: null, trail_pips: null, trail_start_money: null });
     return base.replace(/ \/ trail (–|– pips)$/, "") + ` / trail ${n(b.trail_atr)}×ATR from +${n(b.trail_atr_start ?? 1)} ATR`;
@@ -69,6 +73,16 @@ function pipStops(d, q, lots) {
   return { ...d, sl_pips: p(d.sl_money || 0), tp_pips: d.tp_money ? p(d.tp_money) : null,
            trail_pips: st ? p(st - (d.trail_lock_money || 0)) : null, trail_activation_pips: st ? p(st) : 0,
            trail_step_pips: st ? p(d.trail_step_money || 0) : 0, risk_percent: null };
+}
+
+/** Form values with ATR stops (stop_mode "atr") converted to pip fields at an ATR of atrP pips (same rule as the
+ *  server's atr_stops): SL = sl_atr x ATR, TP = rr x SL, trailing trail_atr x ATR starting at trail_start_r x SL. */
+function atrStops(d, atrP) {
+  if (!d || d.stop_mode !== "atr" || !(atrP > 0)) return d;
+  const sl = (d.sl_atr || 1.5) * atrP, trail = d.trail_atr && d.trail_start_r != null;
+  return { ...d, sl_pips: +sl.toFixed(1), tp_pips: d.rr ? +(d.rr * sl).toFixed(1) : null,
+           trail_pips: trail ? +(d.trail_atr * atrP).toFixed(1) : null, trail_activation_pips: trail ? +(d.trail_start_r * sl).toFixed(1) : 0,
+           trail_step_pips: trail ? +(0.1 * atrP).toFixed(1) : 0, atr_pips_now: atrP };
 }
 
 /** Broker badge, balance and equity in the header. Returns the status object. */

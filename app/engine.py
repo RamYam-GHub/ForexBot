@@ -13,7 +13,7 @@ from app.brokers.base import Broker
 from app.close_reasons import CloseReasons
 from app.config import Settings
 from app.history import trade_pips
-from app.models import TIMEFRAME_SECONDS, BotConfig, Position, Side, SymbolInfo, atr_trail, resolve_stops
+from app.models import TIMEFRAME_SECONDS, BotConfig, Position, Side, SymbolInfo, atr_stops, atr_trail, resolve_stops
 from app.indicators import atr
 from app.notifier import TelegramNotifier, esc
 from app.risk import DailyLossGuard, lots_for_risk, normalize_volume
@@ -214,20 +214,22 @@ class TradingEngine:
                 self._event("error", str(e), bot)
 
     def _resolve(self, bot: BotConfig, info: SymbolInfo) -> BotConfig:
-        """The bot with every stop in pips: $ stops at its lot size, ATR trailing at the current ATR."""
+        """The bot with every stop in pips: $ stops at its lot size, ATR stops / ATR trailing at the current ATR."""
+        if bot.stop_mode == "atr":
+            return atr_stops(bot, self.current_atr(bot.symbol, bot.timeframe, bot.atr_period), info.pip)
         bot = resolve_stops(bot, info.pip_value_per_lot)
         if bot.trail_atr:
             bot = atr_trail(bot, self.current_atr(bot.symbol, bot.timeframe), info.pip)
         return bot
 
-    def current_atr(self, symbol: str, timeframe: str) -> float | None:
-        """ATR(14) of the last closed candle, cached until the next candle."""
-        key, slot = (symbol, timeframe), int(time.time() // TIMEFRAME_SECONDS[timeframe])
+    def current_atr(self, symbol: str, timeframe: str, period: int = 14) -> float | None:
+        """ATR(period) of the last closed candle, cached until the next candle."""
+        key, slot = (symbol, timeframe, period), int(time.time() // TIMEFRAME_SECONDS[timeframe])
         hit = self._atr_cache.get(key)
         if hit and hit[0] == slot:
             return hit[1]
-        df = self.broker.get_bars(symbol, timeframe, 100)
-        val = float(atr(df, 14).iloc[-1]) if len(df) >= 15 else None
+        df = self.broker.get_bars(symbol, timeframe, max(100, period * 4))
+        val = float(atr(df, period).iloc[-1]) if len(df) >= period + 1 else None
         self._atr_cache[key] = (slot, val)
         return val
 
@@ -395,6 +397,13 @@ class TradingEngine:
                 t += (f" · trail from +${bot.trail_start_money:g} (lock ${bot.trail_lock_money:g}, "
                       f"step ${bot.trail_step_money:g})")
             return t
+        if bot.stop_mode == "atr":
+            t = f" · SL {bot.sl_atr:g}×ATR({bot.atr_period})" + (f" · TP {bot.rr:g}R" if bot.rr else "")
+            if bot.breakeven_r:
+                t += f" · BE at {bot.breakeven_r:g}R"
+            if bot.trail_pips:
+                t += f" · trail {bot.trail_pips}p from {bot.trail_start_r:g}R"
+            return t
         return f" · trail {bot.trail_pips}p" if bot.trail_pips else ""
 
     def _pip_stops(self, bot, info, tick, buy, price, exit_px, min_dist, sign):
@@ -488,9 +497,13 @@ class TradingEngine:
         min_dist = info.stops_level_points * info.point
         for p in positions:
             price = tick.bid if p.side == Side.BUY else tick.ask
+            act = bot.trail_activation_pips * info.pip
+            if bot.stop_mode == "atr" and bot.trail_start_r is not None:
+                first = self.sl_log.get(p.ticket, [{}])[0].get("sl")   # ATR stops: start at +R of this trade's real risk
+                if first is not None:
+                    act = bot.trail_start_r * abs(p.open_price - first)
             new_sl = compute_trailing_sl(p.side, p.open_price, price, p.sl,
-                                         bot.trail_pips * info.pip,
-                                         bot.trail_activation_pips * info.pip,
+                                         bot.trail_pips * info.pip, act,
                                          bot.trail_step_pips * info.pip)
             if new_sl is None or abs(price - new_sl) < min_dist:
                 continue

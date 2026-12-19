@@ -97,8 +97,15 @@
         .then(p => { G.preview = p; G.pErr = ""; }, e => { G.preview = null; G.pErr = e.message; })
         .finally(() => { G.previewKey = pKey; G.previewAt = Date.now(); }));
     }
+    if (d.stop_mode === "atr") {               // ATR stops: their pip equivalents at the current ATR
+      const k = [d.symbol, d.timeframe, d.atr_period || 14].join("|");
+      if (force || k !== G.atrKey || now - G.atrAt > 60000)
+        jobs.push(api(`/api/atr/${encodeURIComponent(d.symbol || "")}?timeframe=${d.timeframe}&period=${d.atr_period || 14}`)
+          .then(r => { G.atrNow = r.atr_pips; }, () => { G.atrNow = null; })
+          .finally(() => { G.atrKey = k; G.atrAt = Date.now(); }));
+    }
     await Promise.all(jobs);
-    if (seq === G.seq) render(pipStops(d, G.quote));   // $ stops shown as their pip equivalents
+    if (seq === G.seq) render(pipStops(d.stop_mode === "atr" ? atrStops(d, G.atrNow) : d, G.quote));   // $ / ATR stops shown as pips
   }
 
   // ------------------------------------------------------------------ helpers

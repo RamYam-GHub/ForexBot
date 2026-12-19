@@ -2,7 +2,7 @@ from dataclasses import dataclass, asdict
 from datetime import datetime
 from enum import Enum
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 TIMEFRAME_SECONDS = {
     "M1": 60, "M5": 300, "M15": 900, "M30": 1800,
@@ -89,8 +89,23 @@ class OrderResult:
     message: str
 
 
+def drop_empty_required(cls, data):
+    """An empty form field arrives as null: for a field that can't be empty, use its default instead of
+    rejecting the request (e.g. a field hidden in the current "Stops in" mode that was left blank)."""
+    if isinstance(data, dict):
+        for k, f in cls.model_fields.items():
+            if data.get(k, 0) is None and f.default is not None and not f.is_required():
+                ann = str(f.annotation)
+                if "None" not in ann and "Optional" not in ann:
+                    data = {**data}
+                    data.pop(k)
+    return data
+
+
 class BotSettings(BaseModel):
     """Everything a user edits for one bot (strategy + symbol + risk)."""
+
+    _no_null = model_validator(mode="before")(classmethod(drop_empty_required))
     name: str = Field("My bot", min_length=1, max_length=80)
     symbol: str = Field("EURUSD", min_length=1, max_length=32, pattern=r"^[A-Za-z0-9._#+\-]+$")
     timeframe: str = Field("M15", pattern="^(M1|M5|M15|M30|H1|H4|D1)$")
@@ -113,8 +128,17 @@ class BotSettings(BaseModel):
     trail_atr: float | None = Field(None, gt=0, le=20, description="ATR trailing: distance in ATR(14); empty = off")
     trail_atr_start: float = Field(1.0, ge=0, le=20, description="ATR trailing starts after this many ATRs of profit")
     # --- stops in account currency instead of pips (stop_mode = "money") ---
-    stop_mode: str = Field("pips", pattern="^(pips|money)$",
-                           description="pips: SL/TP/trailing use the pip fields; money: they use the $ fields below")
+    stop_mode: str = Field("pips", pattern="^(pips|money|atr)$",
+                           description="pips: SL/TP/trailing use the pip fields; money: the $ fields below; "
+                                       "atr: SL from ATR, TP from the risk-to-reward ratio, trailing in ATR from +R")
+    # --- stops from volatility (stop_mode = "atr") ---
+    # SL = sl_atr x ATR(atr_period) at entry; TP = rr x that distance; break-even at breakeven_r; once profit
+    # reaches trail_start_r x the initial risk the SL trails trail_atr x ATR behind the best price, never backwards.
+    atr_period: int = Field(14, ge=2, le=100, description="ATR length (candles) for ATR stops")
+    sl_atr: float = Field(1.5, gt=0, le=20, description="ATR stops: SL distance in ATR")
+    rr: float | None = Field(2.0, gt=0, le=20, description="ATR stops: TP = rr x the SL distance; empty = no TP")
+    trail_start_r: float | None = Field(1.5, ge=0, le=20,
+                                        description="ATR stops: trailing starts at this many R of profit; empty = off")
     sl_money: float = Field(5, gt=0, description="Loss at the stop loss, in account currency, at the bot's lot size")
     tp_money: float | None = Field(None, gt=0, description="Profit at the take profit; empty = no TP")
     trail_start_money: float | None = Field(None, gt=0, description="Profit that starts the trailing stop; empty = off")
@@ -165,6 +189,26 @@ def resolve_stops(s: BotSettings, pip_value_per_lot: float, lots: float | None =
 
 
 ATR_TRAIL_STEP = 0.1     # the ATR trailing SL moves in steps of at least 0.1 ATR (fewer broker modifications)
+
+
+def atr_stops(s: BotSettings, atr_price: float | None, pip: float) -> BotSettings:
+    """Copy of the settings with the pip fields worked out for stop_mode "atr" at the current ATR (price units):
+    SL = sl_atr x ATR, TP = rr x SL, trailing trail_atr x ATR starting at trail_start_r x SL. stop_mode stays
+    "atr" (the engine then measures the trailing start from each trade's real initial risk)."""
+    if s.stop_mode != "atr":
+        return s
+    if not atr_price or atr_price != atr_price or pip <= 0:
+        raise ValueError(f"ATR({s.atr_period}) of {s.symbol} {s.timeframe} is not available yet, so the ATR stops "
+                         f"can't be set")
+    a = atr_price / pip
+    sl = round(s.sl_atr * a, 2)
+    trail = bool(s.trail_atr) and s.trail_start_r is not None
+    return s.model_copy(update={
+        "sl_pips": sl, "tp_pips": round(s.rr * sl, 2) if s.rr else None,
+        "trail_pips": round(s.trail_atr * a, 2) if trail else None,
+        "trail_activation_pips": round(s.trail_start_r * sl, 2) if trail else 0,
+        "trail_step_pips": round(ATR_TRAIL_STEP * a, 2) if trail else 0,
+        "trail_atr": None})          # already turned into pips: atr_trail() must not redo it
 
 
 def atr_trail(s: BotSettings, atr_price: float | None, pip: float) -> BotSettings:

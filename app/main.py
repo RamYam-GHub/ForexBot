@@ -12,7 +12,7 @@ import pandas as pd
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.assistant import MODEL as CHAT_MODEL, Assistant
 from app.advisor import Advisor, diff_settings, idea_fields, restore_fields
@@ -23,7 +23,7 @@ from app.config import get_settings
 from app.engine import TradingEngine
 from app.history import build_history
 from app.indicators import atr
-from app.models import TIMEFRAME_SECONDS, BotConfig, BotSettings, Side, resolve_stops
+from app.models import TIMEFRAME_SECONDS, BotConfig, BotSettings, Side, drop_empty_required, resolve_stops
 from app.news import News
 from app.orderflow import Binance, binance_pair, gold_pair
 from app.notifier import TelegramNotifier, esc
@@ -859,6 +859,21 @@ def quote(symbol: str):
             "max_daily_loss_pct": settings.max_daily_loss_pct}
 
 
+@app.get("/api/atr/{symbol}", dependencies=[api])
+def atr_now(symbol: str, timeframe: str = "M15", period: int = 14):
+    """ATR(period) of the last closed candle, in pips (trade plan preview for ATR stops)."""
+    if timeframe not in TIMEFRAME_SECONDS or not 2 <= period <= 100:
+        raise HTTPException(400, "bad timeframe or period")
+    try:
+        info = broker.symbol_info(symbol)
+        a = engine.current_atr(symbol, timeframe, period)
+    except Exception as e:
+        raise HTTPException(400, f"Symbol {symbol}: {e}")
+    if not a:
+        raise HTTPException(400, f"Not enough {timeframe} history for ATR({period})")
+    return {"symbol": symbol, "timeframe": timeframe, "period": period, "atr_pips": round(a / info.pip, 2)}
+
+
 class PreviewRequest(BaseModel):
     strategy: str
     params: dict = Field(default_factory=dict)
@@ -1221,6 +1236,7 @@ def set_limits(req: LimitsReq):
 
 
 class BacktestRequest(BaseModel):
+    _no_null = model_validator(mode="before")(classmethod(drop_empty_required))
     strategy: str = "sma_cross"
     params: dict = Field(default_factory=dict)
     source: str = Field("broker", pattern="^(broker|csv)$")
@@ -1240,7 +1256,11 @@ class BacktestRequest(BaseModel):
     trade_hours: str | None = None
     max_hold_bars: int | None = Field(None, ge=1)
     breakeven_r: float | None = Field(None, gt=0)
-    stop_mode: str = Field("pips", pattern="^(pips|money)$")
+    stop_mode: str = Field("pips", pattern="^(pips|money|atr)$")
+    atr_period: int = Field(14, ge=2, le=100)
+    sl_atr: float = Field(1.5, gt=0, le=20)
+    rr: float | None = Field(2.0, gt=0, le=20)
+    trail_start_r: float | None = Field(1.5, ge=0, le=20)
     sl_money: float = Field(5, gt=0)
     tp_money: float | None = Field(None, gt=0)
     trail_start_money: float | None = Field(None, gt=0)
@@ -1306,6 +1326,7 @@ def _bt_config(req: BacktestRequest, info, spread: float) -> BacktestConfig:
                          close_on_opposite=req.close_on_opposite, trade_hours=req.trade_hours or None,
                          max_hold_bars=req.max_hold_bars, breakeven_r=req.breakeven_r,
                          stop_mode=req.stop_mode, sl_money=req.sl_money, tp_money=req.tp_money,
+                         atr_period=req.atr_period, sl_atr=req.sl_atr, rr=req.rr, trail_start_r=req.trail_start_r,
                          trail_start_money=req.trail_start_money, trail_lock_money=req.trail_lock_money,
                          trail_step_money=req.trail_step_money, trail_atr=req.trail_atr,
                          trail_atr_start=req.trail_atr_start, initial_balance=req.initial_balance,
@@ -1360,6 +1381,16 @@ def backtest_trade_chart(req: BacktestTradeRequest):
     cfg = _bt_config(req, info, spread)
     if cfg.stop_mode == "money":
         cfg = money_to_pips(cfg)
+    elif cfg.stop_mode == "atr" and t.get("sl0") is not None:
+        # ATR stops -> this trade's stops in pips (its initial risk fixes the ATR it was opened with)
+        from dataclasses import replace
+        risk = abs(float(t["entry"]) - float(t["sl0"])) / info.pip
+        a = risk / cfg.sl_atr
+        trail = bool(cfg.trail_atr) and cfg.trail_start_r is not None
+        cfg = replace(cfg, stop_mode="pips", sl_pips=risk, tp_pips=cfg.rr * risk if cfg.rr else None,
+                      trail_pips=cfg.trail_atr * a if trail else None,
+                      trail_activation_pips=cfg.trail_start_r * risk if trail else 0,
+                      trail_step_pips=0.1 * a if trail else 0, trail_atr=None)
     rv = review(t, df, entry_i, exit_i, info.pip, spread, req.strategy, req.params, cfg)
 
     # what to draw: the trade's timeframe (or a higher one picked in the panel), from 80 candles before entry
