@@ -136,7 +136,7 @@
         <label class="stop-money">Trail lock $ <input name="trail_lock_money" type="number" step="0.01" min="0" value="0" title="Profit the SL locks in when trailing starts (below Trail start $)"></label>
         <label class="stop-money">Trail step $ <input name="trail_step_money" type="number" step="0.01" min="0" value="0" title="After trailing starts, each further move of this much profit moves the SL by the same amount"></label>
         <label title="ATR trailing, works in pips or $ mode and replaces the trailing above: once profit reaches the start, the SL follows this many ATR(14) of the bot's timeframe behind the price. Empty = off"><span class="no-atr">Trail ATR ×</span><span class="stop-atr">Trailing stop × ATR</span> <input name="trail_atr" type="number" step="0.1" min="0.1" max="20" placeholder="off"></label>
-        <label class="no-atr" title="ATR trailing starts after this many ATR(14) of profit">ATR trail start <input name="trail_atr_start" type="number" step="0.1" min="0" max="20" value="1"></label>
+        <label class="no-atr" title="ATR trailing starts after this many ATR(14) of profit">ATR trail start <input name="trail_atr_start" type="number" step="0.1" min="0" max="20" placeholder="1 (with Trail ATR)"></label>
         <label>Max positions <input name="max_positions" type="number" value="1"></label>
         <label>Close on opposite <select name="close_on_opposite"><option value="true">Yes</option><option value="false">No</option></select></label>
         <label>Trading hours (UTC) <input name="trade_hours" placeholder="any time, e.g. 07:00-20:00"><span class="ist-hint muted"></span></label>
@@ -217,7 +217,7 @@
         <label class="stop-money">Trail lock $ <input name="trail_lock_money" type="number" step="0.01" min="0" value="0" title="Profit the SL locks in when trailing starts (below Trail start $)"></label>
         <label class="stop-money">Trail step $ <input name="trail_step_money" type="number" step="0.01" min="0" value="0" title="After trailing starts, each further move of this much profit moves the SL by the same amount"></label>
         <label title="ATR trailing, works in pips or $ mode and replaces the trailing above: once profit reaches the start, the SL follows this many ATR(14) of the bot's timeframe behind the price. Empty = off"><span class="no-atr">Trail ATR ×</span><span class="stop-atr">Trailing stop × ATR</span> <input name="trail_atr" type="number" step="0.1" min="0.1" max="20" placeholder="off"></label>
-        <label class="no-atr" title="ATR trailing starts after this many ATR(14) of profit">ATR trail start <input name="trail_atr_start" type="number" step="0.1" min="0" max="20" value="1"></label>
+        <label class="no-atr" title="ATR trailing starts after this many ATR(14) of profit">ATR trail start <input name="trail_atr_start" type="number" step="0.1" min="0" max="20" placeholder="1 (with Trail ATR)"></label>
         <label>Spread pips <input name="spread_pips" type="number" step="0.1" placeholder="live spread"></label>
         <label>Commission pips <input name="commission_pips" type="number" step="0.1" value="0"></label>
         <label title="Your account balance at the start of the test. Profit, return % and drawdown % are measured from it">Starting balance ($) <input name="initial_balance" type="number" step="1" min="1" value="200" required></label>
@@ -273,6 +273,17 @@ function paramSwitches(f) {
   box.hidden = !keys.length;
 }
 
+/** Leave out settings that don't apply: Risk % with $ stops (the SL $ is the risk), ATR trail start without Trail ATR. */
+function cleanStops(d) {
+  if (d.stop_mode === "money") d.risk_percent = null;
+  if (!d.trail_atr) d.trail_atr_start = null;
+  return d;
+}
+function clearUnused(f) {                  // the same, in the form itself (switching mode, loading a bot, strategy defaults)
+  if (f.elements.stop_mode.value === "money") f.elements.risk_percent.value = "";
+  if (!f.elements.trail_atr.value) f.elements.trail_atr_start.value = "";
+}
+
 // "Stops in": show the pip fields or the $ fields (also after values are filled in by code: forms fire "change")
 for (const f of [bf, btf]) {
   const sync = () => {
@@ -280,7 +291,9 @@ for (const f of [bf, btf]) {
     const r = f.querySelector(".risk-money"), sl = +f.elements.sl_money.value, lots = +f.elements.lots.value;
     if (r) r.value = sl > 0 ? `$${sl} at ${lots || "?"} lot (Risk % not used)` : "set SL $";
   };
+  f.elements.trail_atr.addEventListener("change", () => { if (!f.elements.trail_atr.value) f.elements.trail_atr_start.value = ""; });
   f.elements.stop_mode.addEventListener("change", () => {     // ATR stops: fill the default rule's trailing and break-even
+    clearUnused(f);
     if (f.elements.stop_mode.value !== "atr") return;
     if (!f.elements.trail_atr.value) f.elements.trail_atr.value = 1;
     if (!f.elements.breakeven_r.value) f.elements.breakeven_r.value = 1;
@@ -342,6 +355,7 @@ function backtestBot(b) {
   btf.elements.strategy.value = b.strategy;
   for (const [k, v] of Object.entries(b))
     if (btf.elements[k] && k !== "strategy" && k !== "name") btf.elements[k].value = k === "params" ? JSON.stringify(v) : (v ?? "");
+  clearUnused(btf);
   btf.dispatchEvent(new Event("change"));
   renderBots();
   $("#sec-backtest").scrollIntoView({ behavior: "smooth" });
@@ -501,6 +515,7 @@ function selectStrategy(name, { keepParams = false } = {}) {
       if (f.elements[k]) f.elements[k].value = v === null || v === undefined ? "" : String(v);
     }
   }
+  for (const f of [bf, btf]) clearUnused(f);
   $("#detailsName").textContent = "· " + s.name;
   $("#btName").textContent = "· " + s.name;
   $("#botsName").textContent = "· " + s.name;
@@ -681,6 +696,7 @@ function editBot(b) {
   $("#formMsg").className = "muted"; $("#formMsg").textContent = "";
   selectStrategy(b.strategy, { keepParams: true });
   for (const [k, v] of Object.entries(b)) if (bf.elements[k]) bf.elements[k].value = k === "params" ? JSON.stringify(v) : (v ?? "");
+  clearUnused(bf);
   nameAuto = b.name === autoName(b.symbol, b.timeframe, b.strategy);   // keep a name you chose yourself
   updateName();
   $("#formTitle").textContent = "Edit bot: " + b.name;
@@ -702,7 +718,7 @@ $("#cancelEdit").onclick = () => {
 bf.onsubmit = async ev => {
   ev.preventDefault();
   try {
-    const d = formData(bf);
+    const d = cleanStops(formData(bf));
     const wasEdit = !!editingId;
     $("#saveBtn").disabled = true;
     const b = await api(editingId ? `/api/bots/${editingId}` : "/api/bots", { method: editingId ? "PUT" : "POST", body: JSON.stringify(d) });
@@ -771,7 +787,7 @@ btf.onsubmit = async ev => {
   window.PositionChart?.close();
   $("#btMsg").textContent = "Running…";
   try {
-    const reqBody = formData(btf);
+    const reqBody = cleanStops(formData(btf));
     const r = await api("/api/backtest", { method: "POST", body: JSON.stringify(reqBody) });
     const ofBot = btBotId && bots.find(b => b.id === btBotId);
     $("#btMsg").textContent = (ofBot ? `Bot "${ofBot.name}" · ` : "") + `${r.symbol} · ${r.bars} bars · ${r.period.join(" → ")} · spread ${r.spread_pips} pips (pip = ${r.pip})`;

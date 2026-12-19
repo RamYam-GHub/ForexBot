@@ -161,6 +161,12 @@ class BotSettings(BaseModel):
         return v.strip()
 
 
+    @model_validator(mode="after")
+    def _risk_only_without_money_stops(self):
+        if self.stop_mode == "money" and self.risk_percent is not None:
+            self.risk_percent = None        # $ stops fix the risk (SL $ at the lots): Risk % is not used
+        return self
+
     @field_validator("trail_lock_money")
     @classmethod
     def _check_lock(cls, v, info):
