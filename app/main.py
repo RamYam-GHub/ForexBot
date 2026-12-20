@@ -32,7 +32,8 @@ from app.strategy_stats import StrategyStats
 from app.app_settings import AppSettings
 from app.telegram_commands import TelegramCommandHandler
 from app.trailing import compute_trailing_sl
-from app.strategies import check_timeframe, create_strategy, list_strategies
+from app.strategies import check_timeframe, create_strategy, list_strategies, strategy_class
+from app.strategy_presets import StrategyPresets
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -45,6 +46,7 @@ commands = TelegramCommandHandler(notifier, engine, store, broker, set(settings.
 advisor = Advisor(broker, store, engine, settings)
 assistant = Assistant(broker, store, engine, advisor, settings)
 app_settings = AppSettings(settings.data_dir / "app_settings.json")
+presets = StrategyPresets(settings.data_dir / "strategy_params.json")   # saved default params (versioned)
 STATIC = Path(__file__).parent / "static"
 
 
@@ -262,9 +264,79 @@ def events_clear():
     return {"cleared": n}
 
 
+def _with_presets(items: list[dict]) -> list[dict]:
+    """Strategy list with each editable strategy's saved defaults in place of its built-in ones."""
+    for s in items:
+        if s.get("editable_defaults"):
+            info = presets.info(s["name"], s["factory_params"])
+            s["default_params"] = info["current"]
+            s["params_custom"], s["params_version"] = info["custom"], info["version"]
+    return items
+
+
+def _editable(name: str):
+    try:
+        cls = strategy_class(name)
+    except (KeyError, ValueError):
+        raise HTTPException(404, "Unknown strategy")
+    if not getattr(cls, "editable_defaults", False):
+        raise HTTPException(400, f"{name}: its default parameters can't be edited")
+    return cls
+
+
 @app.get("/api/strategies", dependencies=[api])
 def strategies():
-    return list_strategies()
+    return _with_presets(list_strategies())
+
+
+class PresetSave(BaseModel):
+    params: dict = Field(default_factory=dict)
+    note: str = Field("", max_length=200)
+
+
+class PresetRestore(BaseModel):
+    version: int = Field(..., ge=0)
+    note: str = Field("", max_length=200)
+
+
+@app.get("/api/strategies/{name}/params", dependencies=[api])
+def strategy_params(name: str):
+    """Built-in defaults, the saved defaults and their version history (newest first)."""
+    cls = _editable(name)
+    return presets.info(name, cls.default_params)
+
+
+@app.put("/api/strategies/{name}/params", dependencies=[api])
+def strategy_params_save(name: str, req: PresetSave):
+    cls = _editable(name)
+    try:
+        entry = presets.save(cls, req.params, req.note)
+    except (ValueError, TypeError) as e:
+        raise HTTPException(400, str(e))
+    engine._event("info", f"{name}: default params saved as version {entry['version']}")
+    return presets.info(name, cls.default_params)
+
+
+@app.post("/api/strategies/{name}/params/reset", dependencies=[api])
+def strategy_params_reset(name: str):
+    cls = _editable(name)
+    try:
+        entry = presets.reset(cls)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    engine._event("info", f"{name}: default params reset to built-in (version {entry['version']})")
+    return presets.info(name, cls.default_params)
+
+
+@app.post("/api/strategies/{name}/params/restore", dependencies=[api])
+def strategy_params_restore(name: str, req: PresetRestore):
+    cls = _editable(name)
+    try:
+        entry = presets.restore(cls, req.version, req.note)
+    except (ValueError, TypeError) as e:
+        raise HTTPException(400, str(e))
+    engine._event("info", f"{name}: default params restored from version {req.version} (now version {entry['version']})")
+    return presets.info(name, cls.default_params)
 
 
 @app.get("/api/strategies/stats", dependencies=[api])
@@ -1046,7 +1118,7 @@ def ideas_remove(req: IdeasRequest):
         raise HTTPException(404, "Bot not found")
     current = bot.model_dump()
     defaults = {**BotSettings(strategy=bot.strategy).model_dump(),
-                "params": dict(next(s["default_params"] for s in list_strategies() if s["name"] == bot.strategy))}
+                "params": dict(next(s["default_params"] for s in _with_presets(list_strategies()) if s["name"] == bot.strategy))}
     entries = _applied_entries(bot.id)
     new, problems, touched = current, [], []
     for iid in req.ideas:

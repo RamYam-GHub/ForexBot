@@ -84,6 +84,8 @@ class Amtbl(Strategy):
         "min_score": 70, "rr": 2.0, "trend_rr": 4.0, "adx_trend": 25, "adx_range": 20, "d1_sma": 200, "sides": "both",
         "engines": "both", "trend_ema": 200, "struct_bars": 5, "sl_atr_buffer": 0.3, "max_sl_atr": 3.0, "donchian_recent": 6,
     }
+    editable_defaults = True
+    param_choices = {"sides": ["both", "buy", "sell"], "engines": ["both", "trend", "range"]}
     bot_defaults = {"timeframe": "M15", "max_positions": 1, "close_on_opposite": False, "risk_percent": 1.0,
                     "breakeven_r": 1.0, "max_hold_bars": None, "stop_mode": "pips", "trail_pips": None,
                     "trail_atr": 2.0, "trail_atr_start": 1.0}

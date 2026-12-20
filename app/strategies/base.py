@@ -30,6 +30,8 @@ class Strategy(ABC):
                                                    # (a strategy may set it per instance from a param)
     guide_hide: ClassVar[list[str]] = []           # details-panel sections to leave out ("sltp_calc", "size", "trail")
     bot_defaults: ClassVar[dict] = {}              # bot settings the form fills in when this strategy is picked
+    editable_defaults: ClassVar[bool] = False      # True: users may save their own default params (versioned)
+    param_choices: ClassVar[dict[str, list]] = {}  # allowed values for text params (editor drop-downs)
 
     def __init__(self, **params):
         unknown = set(params) - set(self.default_params)
@@ -106,6 +108,8 @@ def list_strategies() -> list[dict]:
              "timeframes": c.timeframes, "sets_own_stops": c.sets_own_stops, "multi_position": c.multi_position,
              "exit_at_bar_close": c.exit_at_bar_close, "bot_defaults": c.bot_defaults, "guide_hide": c.guide_hide,
              "has_exits": c.generate_exits is not Strategy.generate_exits,
+             "editable_defaults": c.editable_defaults, "param_choices": c.param_choices,
+             "factory_params": c.default_params,
              "tf_advice": ADVICE.get(c.name, {}).get("tf", {}),
              "tf_advice_source": ADVICE.get(c.name, {}).get("source", ""),
              "improvements": ADVICE.get(c.name, {}).get("improvements", []),

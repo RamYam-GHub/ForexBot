@@ -52,6 +52,20 @@
   .st-src { font-size:11px; color:#8a80a8; line-height:1.4; }
   .st-tools { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:-4px 0 10px; font-size:12.5px; color:var(--muted); }
   .st-tools select { width:auto; }
+  .pe { margin-top:14px; border:1px solid var(--border, #d0d7de); border-radius:10px; padding:12px 14px; }
+  .pe h3 { margin:0 0 4px; font-size:15px; display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .pe .badge { font-size:11.5px; font-weight:500; padding:1px 8px; border-radius:6px; background:#ddf4ff; color:#0969da; }
+  .pe .badge.custom { background:#fff1e5; color:#bc4c00; }
+  .pe table { width:100%; border-collapse:collapse; font-size:13px; margin:8px 0; }
+  .pe th, .pe td { text-align:left; padding:4px 6px; border-bottom:1px solid var(--border, #d0d7de); vertical-align:middle; }
+  .pe td input, .pe td select { width:110px; margin:0; }
+  .pe tr.chg td { background:rgba(212, 167, 44, .12); }
+  .pe .meaning { color:var(--muted); font-size:12px; }
+  .pe .acts { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .pe .acts input[name=note] { flex:1; min-width:180px; margin:0; }
+  .pe details { margin-top:10px; } .pe summary { cursor:pointer; font-weight:600; font-size:13px; }
+  .pe .hist td { font-size:12.5px; }
+  .pe code { font-size:12px; }
   .st-tfs { display:flex; flex-wrap:wrap; gap:3px; margin-top:2px; }
   .st-tf { font-size:11px; padding:0 6px; line-height:18px; border-radius:2em; border:1px solid #3d3263; color:#8f86ad; }
   .st-tf.good { color:#1a7f37; background:#dafbe1; border-color:#4ac26b; }
@@ -98,6 +112,7 @@
       <span id="statNote"></span>
     </div>
     <div id="stList" class="st-grid"><span class="muted">Loading…</span></div>
+    <div id="paramEditor" class="pe" hidden></div>
   </section>
 
   <section id="sec-new">
@@ -451,7 +466,8 @@ function renderCards() {
         s.sets_own_stops ? el("span", { class: "st-chip" }, "Sets its own SL/TP") : "",
         s.money_stops ? el("span", { class: "st-chip" }, "SL & trailing in $") : "",
         s.exit_at_bar_close ? el("span", { class: "st-chip" }, "Exits at candle close") : "",
-        s.timeframes ? el("span", { class: "st-chip" }, s.timeframes.join("/") + " only") : ""),
+        s.timeframes ? el("span", { class: "st-chip" }, s.timeframes.join("/") + " only") : "",
+        s.params_custom ? el("span", { class: "st-chip", title: "You saved your own default parameters (see below the cards)" }, `Your defaults v${s.params_version}`) : ""),
       el("span", { class: "st-stats" },
         stat("Today", ok ? pct(st.today_pct, 2) : "—", ok ? sgn(st.today_pct) : "", ok ? `${st.today_trades} tr` : "", "Return of the backtest trades that closed today (UTC)"),
         stat("Annual", ok ? pct(st.annual_pct, 2) : "—", ok ? sgn(st.annual_pct) : "", "", "Compound yearly return over the test period" + (st?.years < 1 ? " (annualised from less than a year)" : "")),
@@ -522,12 +538,101 @@ function selectStrategy(name, { keepParams = false } = {}) {
   $("#btName").textContent = "· " + s.name;
   $("#botsName").textContent = "· " + s.name;
   renderCards();
+  renderParamEditor();
   renderBots();
   setUrl();
   updateName();
   bf.dispatchEvent(new Event("change"));   // the details panel follows the form
   btf.dispatchEvent(new Event("change"));
   loadIdeas();
+}
+
+// ---------------------------------------------------------------- editable strategy defaults (versioned)
+let PE = { name: null, info: null, msg: "", err: false };
+const peVal = v => v === true ? "Yes" : v === false ? "No" : String(v);
+const peWhen = iso => { const d = new Date(iso);
+  return d.toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }) + " IST · "
+    + d.toLocaleString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" }) + " UTC"; };
+async function renderParamEditor(reload = false) {
+  const box = $("#paramEditor"), s = strategies.find(x => x.name === current);
+  if (!s?.editable_defaults) { box.hidden = true; return; }
+  box.hidden = false;
+  if (reload || PE.name !== s.name || !PE.info) {
+    if (PE.name !== s.name) PE.msg = "";
+    PE.name = s.name;
+    try { PE.info = await api(`/api/strategies/${encodeURIComponent(s.name)}/params`); }
+    catch (e) { box.replaceChildren(el("span", { class: "neg" }, "Could not load the saved defaults: " + e.message)); return; }
+    if (PE.name !== current) return;
+  }
+  const I = PE.info, F = I.factory, C = I.current, choices = s.param_choices || {};
+  const inputFor = k => {
+    const f = F[k], v = C[k];
+    if (typeof f === "boolean")
+      return el("select", { name: k }, ...[true, false].map(b => { const o = el("option", { value: String(b) }, b ? "Yes" : "No"); if (b === v) o.selected = true; return o; }));
+    if (choices[k])
+      return el("select", { name: k }, ...choices[k].map(c => { const o = el("option", { value: c }, c); if (c === v) o.selected = true; return o; }));
+    if (typeof f === "number") return el("input", { name: k, type: "number", step: Number.isInteger(f) ? "1" : "any", value: String(v) });
+    return el("input", { name: k, value: String(v ?? "") });
+  };
+  const read = form => Object.fromEntries(Object.keys(F).map(k => {
+    const raw = form.elements[k].value, f = F[k];
+    return [k, typeof f === "boolean" ? raw === "true" : typeof f === "number" ? (raw === "" ? NaN : Number(raw)) : raw];
+  }));
+  const form = el("form", { onsubmit: e => e.preventDefault() });
+  const rows = Object.keys(F).map(k => el("tr", { class: C[k] !== F[k] ? "chg" : "", "data-k": k },
+    el("td", {}, el("code", {}, k)), el("td", {}, inputFor(k)), el("td", {}, peVal(F[k])),
+    el("td", { class: "meaning" }, s.param_info?.[k] || "")));
+  form.append(el("table", {}, el("tr", {}, el("th", {}, "Parameter"), el("th", {}, "Your default"), el("th", {}, "Built-in"), el("th", {}, "Meaning")), ...rows));
+  const mark = () => { for (const tr of form.querySelectorAll("tr[data-k]")) {
+    const k = tr.dataset.k, v = read(form)[k]; tr.className = v !== F[k] ? "chg" : ""; } };
+  form.addEventListener("input", mark); form.addEventListener("change", mark);
+  const note = el("input", { name: "note", placeholder: "Note for this version (optional)", maxlength: "200" });
+  const msg = el("span", { class: PE.err ? "neg" : "muted" }, PE.msg);
+  const act = async (fn, okMsg) => {
+    try { PE.info = await fn(); PE.msg = okMsg(PE.info); PE.err = false; }
+    catch (e) { PE.msg = e.message; PE.err = true; }
+    await loadStrategies();
+    const keep = editingId;            // an existing bot being edited keeps its own params
+    if (keep) { renderCards(); renderParamEditor(); }
+    else selectStrategy(current);
+  };
+  const save = el("button", { type: "button", onclick: () => {
+    const p = read(form);
+    const bad = Object.entries(p).find(([, v]) => typeof v === "number" && !Number.isFinite(v));
+    if (bad) { PE.msg = `${bad[0]}: enter a number`; PE.err = true; renderParamEditor(); return; }
+    act(() => api(`/api/strategies/${encodeURIComponent(s.name)}/params`, { method: "PUT", body: JSON.stringify({ params: p, note: note.value }) }),
+        i => `Saved as version ${i.version}. New bots and backtests now start from these values.`);
+  } }, "💾 Save as my defaults");
+  const reset = el("button", { type: "button", class: "secondary", onclick: () =>
+    act(() => api(`/api/strategies/${encodeURIComponent(s.name)}/params/reset`, { method: "POST" }),
+        i => `Reset to the built-in defaults (version ${i.version}).`) }, "↺ Reset to default");
+  if (!I.custom) reset.disabled = true;
+  const undo = el("button", { type: "button", class: "secondary", onclick: () => renderParamEditor() }, "Discard edits");
+  form.append(el("div", { class: "acts" }, note, save, undo, reset), el("div", { style: "margin-top:6px" }, msg));
+  const restoreBtn = (ver, label) => el("button", { type: "button", class: "secondary", style: "padding:2px 8px", onclick: () =>
+    act(() => api(`/api/strategies/${encodeURIComponent(s.name)}/params/restore`, { method: "POST", body: JSON.stringify({ version: ver }) }),
+        i => `Restored version ${ver} as version ${i.version}.`) }, label);
+  const same = p => Object.keys(F).every(k => p[k] === C[k]);
+  const ACT = { save: "Saved", reset: "Reset to built-in", restore: "Restored" };
+  const hist = el("details", { open: "" }, el("summary", {}, `Version history (${I.history.length})`),
+    I.history.length ? el("table", { class: "hist" },
+      el("tr", {}, el("th", {}, "Ver"), el("th", {}, "When"), el("th", {}, "Action"), el("th", {}, "Changes"), el("th", {}, "Note"), el("th", {}, "")),
+      ...I.history.map(h => el("tr", {},
+        el("td", {}, "v" + h.version + (h.version === I.version ? " (current)" : "")), el("td", {}, peWhen(h.at)),
+        el("td", {}, ACT[h.action] + (h.action === "restore" ? ` v${h.restored}` : "")),
+        el("td", {}, ...(Object.keys(h.changed).length ? Object.entries(h.changed).flatMap(([k, [a, b]], i) =>
+          [i ? ", " : "", el("code", {}, k), ` ${peVal(a)} → ${peVal(b)}`]) : ["no change"])),
+        el("td", {}, h.note || ""),
+        el("td", {}, same({ ...F, ...h.params }) ? "" : restoreBtn(h.version, "Restore")))),
+      el("tr", {}, el("td", {}, "v0"), el("td", {}, "—"), el("td", {}, "Built-in defaults"), el("td", {}, ""), el("td", {}, ""),
+        el("td", {}, I.custom ? restoreBtn(0, "Restore") : "")))
+    : el("p", { class: "muted" }, "No versions yet. Save to create version 1; the built-in values stay available as v0."));
+  box.replaceChildren(
+    el("h3", {}, `⚙ Default parameters · ${prettyStrategy(s.name)}`,
+      el("span", { class: "badge" + (I.custom ? " custom" : "") }, I.custom ? `Your defaults · v${I.version}` : "Built-in defaults")),
+    el("p", { class: "muted", style: "margin:0;font-size:12.5px" },
+      "Edit and save: every new bot and backtest of this strategy then starts from these values. Bots you already made keep their own params; change those with Edit in the Bots table. Highlighted rows differ from the built-in defaults."),
+    form, hist);
 }
 
 // ---------------------------------------------------------------- improvement ideas
