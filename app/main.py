@@ -1252,6 +1252,7 @@ class BacktestRequest(BaseModel):
     spread_pips: float | None = Field(None, ge=0, description="Empty = use the symbol's live spread")
     commission_pips: float = 0.0
     lots: float = 1.0
+    max_positions: int = Field(1, ge=1, le=50)   # used by multi-position strategies (grid)
     close_on_opposite: bool = True
     trade_hours: str | None = None
     max_hold_bars: int | None = Field(None, ge=1)
@@ -1331,7 +1332,8 @@ def _bt_config(req: BacktestRequest, info, spread: float) -> BacktestConfig:
                          trail_step_money=req.trail_step_money, trail_atr=req.trail_atr,
                          trail_atr_start=req.trail_atr_start, initial_balance=req.initial_balance,
                          risk_percent=req.risk_percent, volume_min=info.volume_min or 0.01,
-                         volume_step=info.volume_step or 0.01, volume_max=info.volume_max or 100.0)
+                         volume_step=info.volume_step or 0.01, volume_max=info.volume_max or 100.0,
+                         max_positions=req.max_positions)
 
 
 class BacktestTradeRequest(BacktestRequest):

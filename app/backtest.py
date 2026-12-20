@@ -3,7 +3,8 @@
 - SL/TP checked against each bar's high/low (if both hit in one bar, SL is assumed: conservative)
 - trailing stop updated on each bar close (same function as live)
 - prices are BID; ask = bid + spread
-- one position at a time
+- one position at a time (strategies with multi_position, e.g. the grid: up to cfg.max_positions at once, each with
+  the strategy's own SL / TP; no trailing / break-even)
 - strategies with exit_at_bar_close: the trade opened at a bar's open is closed at that bar's close; a dollar
   trailing stop that started inside the bar is assumed hit if the bar's low (high for sells) reached it (conservative)
 - stop_mode "money": the $ SL/TP/trailing are converted to pips at cfg.lots (same rule as live)
@@ -55,6 +56,7 @@ class BacktestConfig:
     volume_min: float = 0.01             # broker lot limits, used with risk_percent (same rounding as live)
     volume_step: float = 0.01
     volume_max: float = 100.0
+    max_positions: int = 1               # multi-position strategies only (the grid): trades open at once
 
 
 def run_backtest(df: pd.DataFrame, strategy: Strategy, cfg: BacktestConfig) -> dict:
@@ -68,6 +70,8 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, cfg: BacktestConfig) -> d
         signals = strategy.generate_signals(df).to_numpy()
     ex = strategy.generate_exits(df)              # the strategy's own exit rule (e.g. Donchian exit channel)
     exits = ex.to_numpy() if ex is not None else None
+    if strategy.multi_position and orders is not None:
+        return _run_multi(df, orders, exits, cfg)
     skipped = 0
     at_close = strategy.exit_at_bar_close
     if cfg.stop_mode == "money":
@@ -225,6 +229,112 @@ def run_backtest(df: pd.DataFrame, strategy: Strategy, cfg: BacktestConfig) -> d
     stats = _stats(trades, cfg)
     if orders is not None:
         stats["signals_skipped"] = skipped
+    return {"stats": stats, "trades": trades, "equity_curve": _equity_curve(trades, cfg.initial_balance or 0.0)}
+
+
+def _run_multi(df: pd.DataFrame, orders: pd.DataFrame, exits, cfg: BacktestConfig) -> dict:
+    """Several positions at once (grid strategies): every signal opens a new trade with its own SL / TP until
+    cfg.max_positions are open. Same fills as the single-position loop: entry at the next open, SL before TP inside
+    a bar, gaps fill at the open, ask = bid + spread."""
+    if cfg.stop_mode == "money":
+        cfg = money_to_pips(cfg)
+    window = parse_hours(cfg.trade_hours)
+    o, h, l, c = (df[k].to_numpy() for k in ("open", "high", "low", "close"))
+    times = df.index
+    sig_a, sl_a, tp_a = orders["signal"].to_numpy(), orders["sl"].to_numpy(), orders["tp"].to_numpy()
+    spread, pip = cfg.spread_pips * cfg.pip, cfg.pip
+    balance = float(cfg.initial_balance or 0.0)
+    sized = bool(cfg.risk_percent)
+    trades, open_, skipped = [], [], 0
+    maxn = max(1, int(cfg.max_positions or 1))
+
+    def lots_for(risk_price):
+        if not sized or risk_price <= 0 or cfg.pip_value_per_lot <= 0:
+            return cfg.lots
+        v = balance * cfg.risk_percent / 100 / (risk_price / pip * cfg.pip_value_per_lot)
+        v = np.floor(v / cfg.volume_step + 1e-9) * cfg.volume_step
+        return round(float(max(cfg.volume_min, min(cfg.volume_max, v))), 8)
+
+    def close(pos, i, price, reason):
+        nonlocal balance
+        sign = 1 if pos["side"] == Side.BUY else -1
+        pips = sign * (price - pos["entry"]) / pip - cfg.commission_pips
+        profit = round(pips * cfg.pip_value_per_lot * pos["lots"], 2)
+        bal0 = balance
+        balance = round(balance + profit, 2)
+        i0 = pos["i0"]
+        hi, lo = float(h[i0:i + 1].max()), float(l[i0:i + 1].min())
+        risk_money = pos["risk"] / pip * cfg.pip_value_per_lot * pos["lots"]
+        trades.append({"entry_time": str(pos["time"]), "exit_time": str(times[i]), "side": pos["side"].value,
+                       "entry": round(pos["entry"], 6), "exit": round(price, 6), "reason": reason,
+                       "pips": round(pips, 1), "profit": profit, "lots": pos["lots"], "balance": balance,
+                       "risk_pct": round(100 * risk_money / bal0, 1) if bal0 > 0 else None,
+                       "sl0": round(float(pos["sl"]), 6), "sl": round(float(pos["sl"]), 6),
+                       "tp": round(float(pos["tp"]), 6) if pos["tp"] is not None else None, "bars": i - i0,
+                       "mfe_pips": round(((hi - pos["entry"]) if sign == 1 else (pos["entry"] - lo - spread)) / pip, 1),
+                       "mae_pips": round(((lo - pos["entry"]) if sign == 1 else (pos["entry"] - hi - spread)) / pip, 1),
+                       "open_at_entry": pos["n"]})
+
+    for i in range(1, len(df)):
+        # 0) the strategy's exit rule at the previous close
+        if exits is not None and open_:
+            e = exits[i - 1]
+            for pos in list(open_):
+                if e == 2 or (e == 1 and pos["side"] == Side.BUY) or (e == -1 and pos["side"] == Side.SELL):
+                    close(pos, i, o[i] if pos["side"] == Side.BUY else o[i] + spread, "exit rule")
+                    open_.remove(pos)
+        # 1) the previous candle's signal: a new trade at this open
+        sig = sig_a[i - 1]
+        if sig != 0 and not in_hours(window, times[i]):
+            sig = 0
+        if sig != 0 and cfg.initial_balance and balance <= 0:
+            sig = 0
+        if sig != 0:
+            side = Side.BUY if sig > 0 else Side.SELL
+            if cfg.close_on_opposite:
+                for pos in [p for p in open_ if p["side"] != side]:
+                    close(pos, i, o[i] if pos["side"] == Side.BUY else o[i] + spread, "opposite")
+                    open_.remove(pos)
+            s = 1 if side == Side.BUY else -1
+            entry = o[i] + spread if s == 1 else o[i]
+            exit_now = o[i] if s == 1 else o[i] + spread
+            sl_px, tp_px = sl_a[i - 1], tp_a[i - 1]
+            bad = (sl_px >= exit_now if s == 1 else sl_px <= exit_now) or \
+                  ((not np.isnan(tp_px)) and (tp_px <= exit_now if s == 1 else tp_px >= exit_now))
+            if len(open_) >= maxn or bad:
+                skipped += 1
+            else:
+                risk = abs(entry - sl_px)
+                open_.append({"side": side, "entry": entry, "time": times[i], "i0": i, "sl": sl_px, "risk": risk,
+                              "tp": None if np.isnan(tp_px) else tp_px, "lots": lots_for(risk), "n": len(open_) + 1})
+        # 2) SL / TP inside this bar, then the time stop at its close
+        for pos in list(open_):
+            if pos["side"] == Side.BUY:
+                if l[i] <= pos["sl"]:
+                    close(pos, i, min(pos["sl"], o[i]), "sl"); open_.remove(pos); continue
+                if pos["tp"] is not None and h[i] >= pos["tp"]:
+                    close(pos, i, max(pos["tp"], o[i]), "tp"); open_.remove(pos); continue
+                px = c[i]
+            else:
+                if h[i] + spread >= pos["sl"]:
+                    close(pos, i, max(pos["sl"], o[i] + spread), "sl"); open_.remove(pos); continue
+                if pos["tp"] is not None and l[i] + spread <= pos["tp"]:
+                    close(pos, i, min(pos["tp"], o[i] + spread), "tp"); open_.remove(pos); continue
+                px = c[i] + spread
+            if cfg.max_hold_bars and i - pos["i0"] >= cfg.max_hold_bars:
+                close(pos, i, px, "time"); open_.remove(pos)
+
+    last = len(df) - 1
+    for pos in open_:
+        close(pos, last, c[last] if pos["side"] == Side.BUY else c[last] + spread, "end")
+    trades.sort(key=lambda t: (t["exit_time"], t["entry_time"]))
+    bal = float(cfg.initial_balance or 0.0)
+    for t in trades:                                # balance in exit order (trades overlap)
+        bal = round(bal + t["profit"], 2)
+        t["balance"] = bal
+    stats = _stats(trades, cfg)
+    stats["signals_skipped"] = skipped
+    stats["max_positions"] = maxn
     return {"stats": stats, "trades": trades, "equity_curve": _equity_curve(trades, cfg.initial_balance or 0.0)}
 
 

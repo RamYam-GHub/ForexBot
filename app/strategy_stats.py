@@ -167,6 +167,7 @@ class StrategyStats:
             volume_step=info.volume_step or 0.01, volume_max=info.volume_max or 100.0)
         if strategy_class(s["name"]).sets_own_stops:
             cfg.trail_pips = None
+        cfg.max_positions = int(bd.get("max_positions") or 1)
         if adv.get("atr_stops"):                   # tips given as ATR stops (Stops in = ATR): test exactly those
             st = adv["atr_stops"]
             cfg.stop_mode, cfg.atr_period = "atr", int(st.get("atr_period") or 14)

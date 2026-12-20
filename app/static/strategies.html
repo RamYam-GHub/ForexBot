@@ -224,6 +224,7 @@
         <label class="no-money" title="Size each trade to risk this % of the current balance (pip stops). Empty = fixed Lots. With a small balance the broker's minimum 0.01 lot can force a higher risk: see 'max risk per trade' in the results">Risk % (overrides lots) <input name="risk_percent" type="number" step="0.1" min="0.1" max="10" placeholder="fixed lots"></label>
         <label class="stop-money" title="With $ stops the risk per trade is the SL $ at your Lots, so Risk % is not used">Risk per trade <input class="risk-money" type="text" readonly tabindex="-1"></label>
         <label>Lots <input name="lots" type="number" step="0.01" value="0.01"></label>
+        <label title="Trades open at once. Only grid strategies open several; the others always test one at a time">Max positions <input name="max_positions" type="number" min="1" max="50" value="1"></label>
         <label>Close on opposite <select name="close_on_opposite"><option value="true">Yes</option><option value="false">No</option></select></label>
         <label>Trading hours (UTC) <input name="trade_hours" placeholder="any time"><span class="ist-hint muted"></span></label>
         <label>Time stop (candles) <input name="max_hold_bars" type="number" min="1" placeholder="off"></label>
@@ -470,7 +471,7 @@ function renderCards() {
 
 // ---------------------------------------------------------------- automatic bot name
 // "XAUUSD M15 Donchian Breakout": follows Symbol / Timeframe / Strategy until you type your own name.
-const ACRONYMS = { bb: "Bollinger", vwap: "VWAP",  sma: "SMA", rsi: "RSI", ema: "EMA", adx: "ADX", fib: "Fib", macd: "MACD", atr: "ATR" };
+const ACRONYMS = { bb: "Bollinger", vwap: "VWAP",  sma: "SMA", rsi: "RSI", ema: "EMA", adx: "ADX", fib: "Fib", macd: "MACD", orb: "ORB", atr: "ATR" };
 const prettyStrategy = n => String(n || "").split("_").map(w => ACRONYMS[w] || (w[0] || "").toUpperCase() + w.slice(1)).join(" ");
 let nameAuto = true;
 function autoName(sym = bf.elements.symbol.value, tf = bf.elements.timeframe.value, st = bf.elements.strategy.value) {
@@ -771,7 +772,7 @@ for (const f of [bf, btf]) { f.addEventListener("input", syncIst); f.addEventLis
 btf.addEventListener("input", () => { if (btBotId) { btBotId = null; renderBots(); } });   // edited by hand: no longer "the bot's" test
 $("#btSync").onclick = () => {
   btBotId = null; renderBots();
-  for (const k of ["symbol", "timeframe", "params", "sl_pips", "tp_pips", "trail_pips", "trail_activation_pips", "close_on_opposite",
+  for (const k of ["symbol", "timeframe", "params", "sl_pips", "tp_pips", "trail_pips", "trail_activation_pips", "close_on_opposite", "max_positions",
                    "trade_hours", "max_hold_bars", "breakeven_r", "lots", "stop_mode", "sl_money", "tp_money",
                    "trail_start_money", "trail_lock_money", "trail_step_money", "trail_atr", "trail_atr_start", "risk_percent",
                    "atr_period", "sl_atr", "rr", "trail_start_r"])

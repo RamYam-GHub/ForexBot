@@ -145,6 +145,18 @@ def _entry_fix(strategy):
         return "Raise adx_min to 25 so only strong trends trade, use the slower 12/26 pair, or move to H4."
     if strategy == "amtbl":
         return "Raise min_score to 80 so only the strongest setups trade, or limit it to one engine (engines)."
+    if strategy == "atr_breakout":
+        return ("A false breakout: the volatility expansion faded. Use the wider 2.5 × ATR channel or move to H4, where "
+                "breakouts held far more often.")
+    if strategy == "grid":
+        return ("The range broke: the grid's stop beyond the range was hit. Grids only worked on gold H4 in our "
+                "backtests; keep Max positions low so a breakout costs fewer stops at once.")
+    if strategy == "orb":
+        return ("A failed breakout: price closed back inside the opening range. Try the 08:00 UTC open with a 30-minute "
+                "range (gold) or 07:00 with 15 minutes (EURUSD), and keep fail_exit = opposite so failures are cut early.")
+    if strategy == "macd_momentum":
+        return ("The momentum turn faded. Keep the 200 EMA filter and the zero-line filter on, use break-even at +1R, "
+                "or move to H4 where MACD signals were far more reliable.")
     if strategy == "supertrend_adx":
         return ("A whipsaw: the Supertrend flipped and flipped back. Use a wider Supertrend (st_mult 4) or a higher "
                 "timeframe (H4); keep adx_min at 20.")

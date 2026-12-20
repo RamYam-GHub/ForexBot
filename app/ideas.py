@@ -162,6 +162,51 @@ BY_STRATEGY = {
          "why": "Fewer whipsaws on BTCUSD: H1 PF 1.25 with multiplier 4 and break-even, vs about 1.0 with 3.",
          "source": "backtest", "refs": ["own"], "change": {"params": {"st_mult": 4.0}}},
     ],
+    "macd_momentum": [
+        {"id": "macd_run", "title": "Let trades run: no exit on the opposite MACD cross",
+         "why": "The textbook cross exit cut the winners short: gold H4 PF 1.04 → 2.89, EURUSD H4 1.15 → 1.43, BTCUSD H4 "
+                "1.34 → 3.01 without it (with break-even at +1R).",
+         "source": "backtest", "refs": ["own"], "change": {"params": {"exit_on_cross": False}}},
+        {"id": "macd_h4", "title": "Move to H4",
+         "why": "The best timeframe on all three symbols in our backtests. Below M15 it lost on EURUSD and broke even on gold.",
+         "source": "backtest", "refs": ["own"], "change": {"timeframe": "H4"}},
+        {"id": "macd_nozf_h1", "title": "Gold H1: take every signal-line cross (no zero filter)",
+         "why": "PF 1.23 on 2,130 trades since 2007, vs 1.08 with the zero-line filter.",
+         "source": "backtest", "refs": ["own"], "change": {"timeframe": "H1", "params": {"zero_filter": False, "exit_on_cross": True}}},
+    ],    "orb": [
+        {"id": "orb_gold_m5", "title": "Gold: 08:00 UTC open, 30-minute range on M5",
+         "why": "The best ORB result in our backtests: PF 1.25 on 353 trades over 1.4 years (M15: PF 1.16 over 4 years).",
+         "source": "backtest", "refs": ["own"],
+         "change": {"timeframe": "M5", "params": {"open_hour": 8, "open_minute": 0, "range_minutes": 30, "max_range_mult": 0}}},
+        {"id": "orb_eur_london", "title": "EURUSD: 07:00 UTC open with a 15-minute range",
+         "why": "The only EURUSD setting that made money: PF 1.16 on M5, 1.15 on M15 (978 trades).",
+         "source": "backtest", "refs": ["own"],
+         "change": {"params": {"open_hour": 7, "open_minute": 0, "range_minutes": 15, "max_range_mult": 0}}},
+        {"id": "orb_nofilter", "title": "Turn the range-width filter off",
+         "why": "Skipping wide-range days removed the best breakouts: gold M5 PF 1.25 → 0.98 with the filter at 2×.",
+         "source": "backtest", "refs": ["own"], "change": {"params": {"max_range_mult": 0}}},
+    ],
+    "grid": [
+        {"id": "grid_gold_h4", "title": "Gold H4 without the ADX filter",
+         "why": "The only profitable grid in our backtests: PF 1.20 on 2,008 trades since 2007 with 3 positions; every "
+                "timeframe below H4 lost money.",
+         "source": "backtest", "refs": ["own"], "change": {"timeframe": "H4", "params": {"adx_max": 0}}},
+        {"id": "grid_fewer", "title": "Fewer grid levels open at once",
+         "why": "More open positions multiplied the losses when a range broke: gold H4 with ADX < 25 went from PF 1.06 "
+                "with 1 position to 0.99 with 5.",
+         "source": "backtest", "refs": ["own"], "change": {"bot": {"max_positions": 1}}},
+    ],
+    "atr_breakout": [
+        {"id": "atrb_h4", "title": "Move to H4",
+         "why": "Profitable on all three symbols in our backtests: gold PF 1.52, EURUSD 1.40, BTCUSD 1.88. Below M30 it lost.",
+         "source": "backtest", "refs": ["own"], "change": {"timeframe": "H4"}},
+        {"id": "atrb_k25", "title": "Wider channel: 2.5 × ATR",
+         "why": "Fewer false breakouts: gold H1 PF 0.99 → 1.15, EURUSD H4 1.28 → 1.40.",
+         "source": "backtest", "refs": ["own"], "change": {"params": {"k": 2.5}}},
+        {"id": "atrb_run", "title": "Let trades run past the EMA (no middle-line exit)",
+         "why": "With break-even at +1R this worked best on D1 (gold PF 3.16, EURUSD 1.96) and BTCUSD H4 (PF 1.88).",
+         "source": "backtest", "refs": ["own"], "change": {"params": {"exit_mid": False}, "bot": {"breakeven_r": 1.0}}},
+    ],
 }
 
 # Research notes recorded in the recommendations log (source = research). Add new entries when

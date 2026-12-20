@@ -265,7 +265,8 @@ class Advisor:
                              trail_atr=s.get("trail_atr"), trail_atr_start=s.get("trail_atr_start", 1.0),
                              stop_mode="atr" if s.get("stop_mode") == "atr" else "pips",
                              atr_period=s.get("atr_period") or 14, sl_atr=s.get("sl_atr") or 1.5,
-                             rr=s.get("rr"), trail_start_r=s.get("trail_start_r"))
+                             rr=s.get("rr"), trail_start_r=s.get("trail_start_r"),
+                             max_positions=int(s.get("max_positions") or 1))
         r = run_backtest(df, strat, cfg)
         st = r["stats"]
         return {"trades": st.get("trades", 0), "profit_factor": st.get("profit_factor"), "net_pips": st.get("net_pips", 0),

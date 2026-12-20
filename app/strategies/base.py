@@ -24,6 +24,8 @@ class Strategy(ABC):
     param_info: ClassVar[dict[str, str]] = {}  # parameter -> meaning
     timeframes: ClassVar[list[str] | None] = None  # allowed timeframes (None = any)
     sets_own_stops: ClassVar[bool] = False         # True if generate_orders() supplies SL/TP prices
+    multi_position: ClassVar[bool] = False         # True: several trades open at once (grid); backtests use the
+                                                   # multi-position simulator with the bot's Max positions
     exit_at_bar_close: ClassVar[bool] = False      # True: the bot closes its trades at every candle close
                                                    # (a strategy may set it per instance from a param)
     guide_hide: ClassVar[list[str]] = []           # details-panel sections to leave out ("sltp_calc", "size", "trail")
@@ -101,7 +103,7 @@ def list_strategies() -> list[dict]:
     from app.strategies.advice import ADVICE  # per-timeframe recommendations (Timeframe tips tab)
     return [{"name": c.name, "description": c.description, "default_params": c.default_params,
              "rules": c.rules, "notes": c.notes, "param_info": c.param_info,
-             "timeframes": c.timeframes, "sets_own_stops": c.sets_own_stops,
+             "timeframes": c.timeframes, "sets_own_stops": c.sets_own_stops, "multi_position": c.multi_position,
              "exit_at_bar_close": c.exit_at_bar_close, "bot_defaults": c.bot_defaults, "guide_hide": c.guide_hide,
              "has_exits": c.generate_exits is not Strategy.generate_exits,
              "tf_advice": ADVICE.get(c.name, {}).get("tf", {}),
