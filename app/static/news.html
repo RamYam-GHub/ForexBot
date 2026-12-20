@@ -98,7 +98,7 @@
   <h1><span class="logo">₣</span>Forex Bot <span class="crumb">/ News & events</span></h1>
   <span style="flex:1"></span>
 </header>
-<script src="/static/shell.js?v=27"></script>
+<script src="/static/shell.js?v=28"></script>
 <main>
   <section id="sec-cal">
     <h2>Economic calendar · this week</h2>
@@ -172,9 +172,10 @@ const pad = n => String(n).padStart(2, "0");
 const hm = iso => { const d = shift(new Date(iso)); return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`; };
 const dayKey = iso => shift(new Date(iso)).toISOString().slice(0, 10);
 const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
-const dayLabel = k => { const d = new Date(k + "T00:00:00Z"); return `${DOW[d.getUTCDay()]} ${d.getUTCDate()} ${MON[d.getUTCMonth()]}`; };
+const dayLabel = k => { const d = new Date(k + "T00:00:00Z"); return `${DOW[d.getUTCDay()]} ${pad(d.getUTCDate())}-${pad(d.getUTCMonth() + 1)}-${d.getUTCFullYear()}`; };
+const dmyHM = iso => { const d = shift(new Date(iso)); return `${pad(d.getUTCDate())}-${pad(d.getUTCMonth() + 1)}-${d.getUTCFullYear()} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`; };
 const both = iso => { const d = new Date(iso), i = new Date(d.getTime() + 330 * 60000);
-  return `${DOW[i.getUTCDay()]} ${i.getUTCDate()} ${MON[i.getUTCMonth()]} ${pad(i.getUTCHours())}:${pad(i.getUTCMinutes())} IST · ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} UTC`; };
+  return `${DOW[i.getUTCDay()]} ${pad(i.getUTCDate())}-${pad(i.getUTCMonth() + 1)}-${i.getUTCFullYear()} ${pad(i.getUTCHours())}:${pad(i.getUTCMinutes())} IST`; };
 function until(iso) {
   let m = Math.round((new Date(iso) - Date.now()) / 60000);
   if (m < 0) return "released";
@@ -365,7 +366,7 @@ async function openEvent(id, keep) {
   const box = $("#det"); box.replaceChildren();
   box.append(el("h2", {}, el("span", { class: `lvl imp-${d.impact}` }, d.impact[0]), `${d.currency} · ${d.title}`),
     el("div", { class: "meta" }, ...(d.upcoming ? [`${d.impact} impact · ${both(d.time)} · `, el("b", {}, until(d.time))]
-      : [`Not on this week's calendar · usually released at ${both(d.time).split(" ").slice(3).join(" ")}`])),
+      : [`Not on this week's calendar · usually released at ${both(d.time).split(" ").slice(2).join(" ")}`])),
     el("div", { class: "kv" },
       el("div", {}, el("span", {}, "Forecast"), el("b", {}, d.forecast || "–")),
       el("div", {}, el("span", {}, "Previous"), el("b", {}, d.previous || "–")),
@@ -398,8 +399,7 @@ async function openEvent(id, keep) {
   const t = el("table", { class: "t" }, el("tr", {}, el("th", {}, `Released (${st.tz})`), ...(d.has_values ? ["Actual", "Forecast", "Previous", "Result"] : []).map(h => el("th", {}, h)),
     ...cols.map(h => el("th", {}, h))));
   for (const r of d.releases) {
-    const dd = shift(new Date(r.time));
-    t.append(el("tr", {}, el("td", {}, `${dd.toISOString().slice(0, 10)} ${pad(dd.getUTCHours())}:${pad(dd.getUTCMinutes())}`),
+    t.append(el("tr", {}, el("td", { "data-sort": Date.parse(r.time) }, dmyHM(r.time)),
       ...(d.has_values ? [el("td", {}, r.actual ?? "–"), el("td", {}, r.forecast ?? "–"), el("td", {}, r.previous ?? "–"), el("td", {}, resultPill(r, d.currency))] : []),
       ...d.symbols.flatMap(s => [moveCell(r.moves?.[s], "1h", s), moveCell(r.moves?.[s], "4h", s)])));
   }

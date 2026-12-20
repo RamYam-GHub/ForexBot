@@ -375,5 +375,5 @@ class Amtbl(Strategy):
         if len(last):
             t, r = last.index[0], last.iloc[0]
             lines.append(f"Last signal: {'BUY' if r.signal > 0 else 'SELL'} ({r.engine} engine, score {r.score:.0f}) at "
-                         f"{t:%d %b %H:%M} UTC, SL {r.sl:.5g}, TP {r.tp:.5g}.")
+                         f"{(t.tz_localize('UTC') if t.tzinfo is None else t).tz_convert('Asia/Kolkata'):%d-%m-%Y %H:%M} IST, SL {r.sl:.5g}, TP {r.tp:.5g}.")
         return lines

@@ -60,10 +60,9 @@
   const money = v => (v ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const sgn = v => (v > 0 ? "+" : "") + v;
   const pipsOf = d => d / D.pip;
-  const fmtFull = ms => new Date(ms).toLocaleString(undefined, { weekday: "short", day: "2-digit", month: "short",
-                                                                   hour: "2-digit", minute: "2-digit" });
-  const fmtHM = ms => new Date(ms).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-  const fmtDay = ms => new Date(ms).toLocaleDateString(undefined, { day: "2-digit", month: "short" });
+  const fmtFull = ms => fmtDateTime(ms);
+  const fmtHM = ms => fmtTimeIST(ms);
+  const fmtDay = ms => fmtDate(ms);
   const colorFor = (name, k) => /^TP/i.test(name) ? "#2da44e" : /^SL/i.test(name) ? "#e16f24" : PALETTE[k % PALETTE.length];
 
   // ---------------------------------------------------------------- open / close / load
@@ -485,7 +484,7 @@
     for (let i = Math.ceil(i0 / tStep) * tStep; i <= i1; i += tStep) {
       ctx.strokeStyle = C.grid; vline(ctx, x(i), 0, G.H - TIME_H);
       const prev = bars[i - tStep], b = bars[i];
-      const label = !prev || fmtDay(prev.t) !== fmtDay(b.t) ? fmtDay(b.t) + " " + fmtHM(b.t) : fmtHM(b.t);
+      const label = !prev || fmtDay(prev.t) !== fmtDay(b.t) ? fmtDay(b.t) : fmtHM(b.t);
       ctx.fillStyle = C.axis; ctx.fillText(label, x(i), G.H - TIME_H + 6);
     }
     ctx.strokeStyle = C.line; vline(ctx, plotW + .5, 0, G.H - TIME_H); hline(ctx, 0, G.W, G.H - TIME_H + .5);

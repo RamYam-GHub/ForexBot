@@ -19,7 +19,7 @@
   <h1><span class="logo">₣</span>Forex Bot <span class="crumb">/ Trading accounts</span></h1>
   <span style="flex:1"></span>
 </header>
-<script src="/static/shell.js?v=27"></script>
+<script src="/static/shell.js?v=28"></script>
 <main>
   <section id="sec-active">
     <h2>Active account</h2>
@@ -112,7 +112,7 @@ function renderList() {
     a.kind === "mt5" ? el("div", { class: "muted" }, `Login ${a.mt5_login} · ${a.mt5_server}`)
                      : el("div", { class: "muted" }, "Simulated balance, real prices from the admin's MT5 feed"),
     a.uses_installed_terminal ? el("div", { class: "hint" }, "Uses the server's installed MT5 terminal") : "",
-    el("div", { class: "hint" }, "Added " + new Date(a.created_at).toLocaleDateString()),
+    el("div", { class: "hint" }, "Added " + fmtDate(a.created_at)),
     el("div", { class: "actions-row" },
       a.is_active ? "" : el("button", { class: "sm primary", onclick: () => askSwitch(a) }, "Make active"),
       a.kind === "mt5" ? el("button", { class: "sm", onclick: () => startEdit(a) }, "Edit") : "",

@@ -1,3 +1,40 @@
+/* Site-wide date & time format: India Standard Time (UTC+5:30, no daylight saving), DD-MM-YYYY.
+ * Accepts a Date, epoch milliseconds, or an ISO / "YYYY-MM-DD HH:MM[:SS]" string (no zone = UTC). */
+const IST_OFFSET_MS = 330 * 60000;
+function toDate(v) {
+  if (v == null || v === "") return null;
+  if (v instanceof Date) return isNaN(v) ? null : v;
+  if (typeof v === "number") return new Date(v);
+  let s = String(v).trim().replace(/^(\d{4}-\d\d-\d\d)[ T]/, "$1T");
+  if (/^\d{4}-\d\d-\d\d$/.test(s)) s += "T00:00:00Z";
+  else if (/^\d{4}-\d\d-\d\dT[\d:.]+$/.test(s)) s += "Z";
+  const d = new Date(s);
+  return isNaN(d) ? null : d;
+}
+function istParts(v) {
+  const d = toDate(v);
+  if (!d) return null;
+  const i = new Date(d.getTime() + IST_OFFSET_MS), p = n => String(n).padStart(2, "0");
+  return { dd: p(i.getUTCDate()), mm: p(i.getUTCMonth() + 1), yyyy: String(i.getUTCFullYear()),
+           HH: p(i.getUTCHours()), MI: p(i.getUTCMinutes()), SS: p(i.getUTCSeconds()), dow: i.getUTCDay() };
+}
+/** 20-12-2026 */
+function fmtDate(v) { const t = istParts(v); return t ? `${t.dd}-${t.mm}-${t.yyyy}` : "–"; }
+/** 20-12-2026 13:11 (IST). opts.sec adds seconds, opts.tz appends " IST". */
+function fmtDateTime(v, opts = {}) {
+  const t = istParts(v);
+  return t ? `${t.dd}-${t.mm}-${t.yyyy} ${t.HH}:${t.MI}${opts.sec ? ":" + t.SS : ""}${opts.tz ? " IST" : ""}` : "–";
+}
+/** 13:11 (IST) */
+function fmtTimeIST(v, opts = {}) { const t = istParts(v); return t ? `${t.HH}:${t.MI}${opts.sec ? ":" + t.SS : ""}` : "–"; }
+/** YYYY-MM-DD of the IST calendar day (for grouping / keys). */
+function istDayKey(v) { const t = istParts(v); return t ? `${t.yyyy}-${t.mm}-${t.dd}` : ""; }
+/** "20-12-2026" or "20-12-2026 13:11[:05]" back to epoch ms (IST), for sorting; NaN if not that format. */
+function parseDMY(text) {
+  const m = String(text).trim().match(/^(\d\d)-(\d\d)-(\d{4})(?:[ ,]+(\d\d):(\d\d)(?::(\d\d))?)?/);
+  return m ? Date.UTC(+m[3], +m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)) - IST_OFFSET_MS : NaN;
+}
+
 /* App shell shared by every page: a GitHub-style collapsible left sidebar (as in OptionsDesk)
  * with the page links and, for the current page, links to its sections. The collapsed state
  * is remembered. On narrow screens the sidebar overlays the page and starts closed. */

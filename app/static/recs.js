@@ -6,7 +6,7 @@ const REC_SOURCE = {
 const REC_STATUS = { new: "Open", applied: "Applied", dismissed: "Dismissed", expired: "Expired", reverted: "Undone" };
 
 function fmtWhen(iso) {
-  return iso ? new Date(iso).toLocaleString(undefined, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  return iso ? fmtDateTime(iso) : "";
 }
 
 function metricTable(m) {

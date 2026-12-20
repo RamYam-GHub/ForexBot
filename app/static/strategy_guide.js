@@ -117,8 +117,7 @@
   const ul = (items, tag = "ul") => el(tag, {}, ...items.map(i => el("li", {}, ...[].concat(i))));
   const formula = t => el("div", { class: "g-formula" }, t);
   const money = v => (v ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const fmtT = iso => new Date(iso).toLocaleString(undefined,
-    { weekday: "short", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+  const fmtT = iso => fmtDateTime(iso);   // IST (time_note says so)
   // overlay colours: semantic for level lines (TP blue, SL red, entries orange), otherwise a cycle
   const PALETTE = ["#0969da", "#d97706", "#7c3aed", "#0891b2", "#db2777"];
   const colorFor = (name, k) => /^TP/.test(name) ? "#0969da" : /^SL/.test(name) ? "#cf222e"

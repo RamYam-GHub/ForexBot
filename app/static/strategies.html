@@ -101,7 +101,7 @@
   <div class="stat"><span class="muted">Equity</span> <b id="equity">–</b></div>
   <span style="flex:1"></span>
 </header>
-<script src="/static/shell.js?v=27"></script>
+<script src="/static/shell.js?v=28"></script>
 <main>
   <section id="sec-pick">
     <h2>Strategies <span class="muted">· pick one to see how it trades, create a bot and backtest it</span></h2>
@@ -261,7 +261,7 @@
 </main>
 
 <script src="/static/common.js?v=20"></script>
-<script src="/static/recs.js?v=13"></script>
+<script src="/static/recs.js?v=14"></script>
 <script>
 const bf = $("#botForm"), btf = $("#btForm");
 // On/off strategy settings (boolean params) as checkboxes, kept in
@@ -456,7 +456,7 @@ function renderCards() {
                        onclick: pick, onkeydown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } } },
       el("span", { class: "st-top" },
         el("span", { class: "st-tag", title: "Timeframe the card backtest ran on" }, st?.tf || "—"),
-        el("span", { title: st?.period ? `Tested ${st.period[0]} → ${st.period[1]} (UTC), spread ${st.spread_pips} pips` : "" },
+        el("span", { title: st?.period ? `Tested ${fmtDate(st.period[0])} → ${fmtDate(st.period[1])}, spread ${st.spread_pips} pips` : "" },
            `${STATS.symbol || statSym()} · ${TF_WORD[st?.tf] || "…"}`),
         ok ? el("span", { class: "st-ret " + (st.return_pct < 0 ? "neg" : ""), title: "Total return of the card backtest" }, pct(st.return_pct)) : ""),
       spark(st),
@@ -550,9 +550,7 @@ function selectStrategy(name, { keepParams = false } = {}) {
 // ---------------------------------------------------------------- editable strategy defaults (versioned)
 let PE = { name: null, info: null, msg: "", err: false };
 const peVal = v => v === true ? "Yes" : v === false ? "No" : String(v);
-const peWhen = iso => { const d = new Date(iso);
-  return d.toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }) + " IST · "
-    + d.toLocaleString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" }) + " UTC"; };
+const peWhen = iso => fmtDateTime(iso, { tz: true });
 async function renderParamEditor(reload = false) {
   const box = $("#paramEditor"), s = strategies.find(x => x.name === current);
   if (!s?.editable_defaults) { box.hidden = true; return; }
@@ -924,7 +922,7 @@ btf.onsubmit = async ev => {
     table($("#btTrades"), ["Entry", "Exit", "Side", "Entry px", "SL px", "TP px", "Exit px", "Reason", "SL pips", "Pips", "Lots", "Profit", "Balance"],
       r.trades.slice().reverse().map((t, k) => el("tr", { "data-bt": `bt${btRun}-${k}`, title: "Click for the chart and a review of this trade",
           onclick: () => window.PositionChart?.openBacktest(`bt${btRun}-${k}`, { ...reqBody, spread_pips: r.spread_pips, trade: t }) },
-        el("td", {}, t.entry_time), el("td", {}, t.exit_time), el("td", {}, t.side),
+        el("td", { "data-sort": toDate(t.entry_time)?.getTime() ?? "" }, fmtDateTime(t.entry_time)), el("td", { "data-sort": toDate(t.exit_time)?.getTime() ?? "" }, fmtDateTime(t.exit_time)), el("td", {}, t.side),
         el("td", {}, fpx(t.entry)),
         el("td", { title: t.sl != null && t.sl !== t.sl0 ? `Moved to ${fpx(t.sl)} before the exit (break-even / trailing)` : "Stop loss at entry" },
           fpx(t.sl0), t.sl != null && t.sl0 != null && Math.abs(t.sl - t.sl0) > r.pip / 2 ? el("span", { class: "muted" }, ` → ${fpx(t.sl)}`) : ""),
@@ -975,13 +973,13 @@ setInterval(() => refreshHeader().catch(() => {}), 5000);
 </script>
 <script>
 // members only get Pick a strategy, New bot and Backtest: the details panel script is admin-only
-if (!LIMITED) document.write('<script src="/static/strategy_guide.js?v=21"><\/script>');
+if (!LIMITED) document.write('<script src="/static/strategy_guide.js?v=22"><\/script>');
 </script>
 <script src="/static/tradeplan.js?v=21"></script>
 <script>init();</script>
-<script src="/static/datatable.js?v=16"></script>
+<script src="/static/datatable.js?v=17"></script>
 <link rel="stylesheet" href="/static/position_chart.css?v=18">
-<script src="/static/position_chart.js?v=22"></script>
+<script src="/static/position_chart.js?v=23"></script>
 <script src="/static/symbols.js?v=14"></script>
 <script src="/static/assistant.js?v=2"></script>
 </body>

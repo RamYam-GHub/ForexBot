@@ -2,7 +2,7 @@
 (() => {
   const fmt = v => v == null ? "–" : money(v);
   const plCell = v => el("td", { class: "num " + (v > 0 ? "pos" : v < 0 ? "neg" : "") }, v == null ? "–" : (v > 0 ? "+" : "") + money(v));
-  const dt = s => s ? new Date(s).toLocaleString() : "–";
+  const dt = s => s ? fmtDateTime(s) : "–";
   const pill = (c, t) => el("span", { class: "pill " + c }, t);
   const STATUS = { active: ["green", "Active"], pending: ["amber", "Pending"], inactive: ["red", "Inactive"] };
   const SVC = { running: "green", starting: "blue", error: "red", crashed: "red", failed: "red", stopped: "grey" };
@@ -341,7 +341,7 @@
     $("#reportMsg").textContent = "Loading…";
     try { lastReport = await api(`/admin/reports?days=${$("#period").value}`); }
     catch (e) { $("#reportMsg").textContent = e.message; return; }
-    $("#reportMsg").textContent = "Updated " + new Date().toLocaleTimeString();
+    $("#reportMsg").textContent = "Updated " + fmtTimeIST(new Date(), { sec: true }) + " IST";
     const r = lastReport, T = r.totals;
     const kpi = (l, v, cls = "") => el("div", { class: "kpi" }, el("small", {}, l), el("b", { class: cls }, v));
     $("#reportKpis").replaceChildren(kpi("Members", String(T.members)), kpi("Bots (running)", `${T.bots} (${T.running_bots})`),

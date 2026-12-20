@@ -991,7 +991,7 @@ def strategy_preview(req: PreviewRequest):
         "last_closed_bar": df.index[-1].isoformat(),
         "next_evaluation": (df.index[-1] + 2 * tf).isoformat(),
         "timeframe_minutes": int(tf.total_seconds() // 60),
-        "time_note": "your local time",  # all bar times are real UTC; the browser shows them in local time
+        "time_note": "IST",  # all bar times are real UTC; the browser shows them in IST
     }
 
 

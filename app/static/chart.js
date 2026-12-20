@@ -439,7 +439,7 @@
       onchange: e => { ind[k] = +e.target.value; put("ind." + k, ind[k]); draw(); } },
       ...EMA_LENS.map(n => el("option", { value: n }, n))); sel.value = String(ind[k]); return sel; };
     $("#inds").replaceChildren(
-      el("label", { class: "chip", title: "Volume-weighted average price, restarting each day at 00:00 UTC (each month on D1)" },
+      el("label", { class: "chip", title: "Volume-weighted average price, restarting each day at 05:30 IST = 00:00 UTC (each month on D1)" },
         box("vwap", "Show / hide VWAP"), el("i", { class: "dash", style: "border-color:" + IND_COL.vwap }), "VWAP"),
       el("label", { class: "chip", title: "Exponential moving average of the close" },
         box("ema1", "Show / hide the first EMA"), el("i", { style: "background:" + IND_COL.ema1 }), "EMA", pick("len1")),
@@ -539,9 +539,7 @@
     }
     return [...groups].map(([i, list]) => ({ i, list: list.sort((a, b) => (NEWS_RANK[b.impact] ?? 0) - (NEWS_RANK[a.impact] ?? 0)) }));
   }
-  const tipFmt = iso => { const d = new Date(iso);
-    return `${d.toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} (your time) · ` +
-           `${d.toISOString().slice(11, 16)} UTC`; };
+  const tipFmt = iso => fmtDateTime(iso, { tz: true });
   const numU = (v, ref) => v == null || v === "" ? "–" : typeof v === "number" ? v + ((String(ref || "").match(/[%KMBT]$/) || [""])[0]) : v;
   // price change from the candle before the release to one hour later (only on charts of 1 hour or less)
   function moveAfter(i, iso) {
@@ -802,10 +800,11 @@
   const fmtVol = x => x >= 1e6 ? (x / 1e6).toFixed(1) + "M" : x >= 1e4 ? Math.round(x / 1e3) + "k" : x >= 100 ? Math.round(x) : +x.toFixed(2);
   const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   const pad = x => String(x).padStart(2, "0");
-  function fmtTime(t, full = false) {
-    const d = new Date(t * 1000), day = `${d.getDate()} ${MON[d.getMonth()]}`;
-    if (tf === "D1" && !full) return day;
-    return `${day} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  // candle times (epoch seconds) in IST, DD-MM-YYYY; the axis shows the date only where the day changes
+  function fmtTime(t, full = false, prev = null) {
+    if (tf === "D1" || tf === "W1" || tf === "MN1") return fmtDate(t * 1000);
+    if (full) return fmtDateTime(t * 1000);
+    return prev == null || istDayKey(prev * 1000) !== istDayKey(t * 1000) ? fmtDate(t * 1000) : fmtTimeIST(t * 1000);
   }
   const signed = x => (x > 0 ? "+" : x < 0 ? "−" : "") + fmt(Math.abs(x));
 
@@ -825,7 +824,7 @@
       chg.className = "mk-chg " + (dx >= 0 ? "up" : "down");
       chg.title = day?.prev_close ? "Change since the previous day's close" : "Change since today's open";
     } else chg.textContent = "";
-    $("#pxTime").textContent = D ? "updated " + new Date().toLocaleTimeString() : "";
+    $("#pxTime").textContent = D ? "updated " + fmtTimeIST(new Date(), { sec: true }) + " IST" : "";
     renderRange();
   }
 
@@ -1342,7 +1341,7 @@
       ctx.font = "bold 15px " + font; ctx.fillStyle = "#ffffff";
       const vt = last != null ? sv(last) : "–"; ctx.fillText(vt, 44, P.top + 15);
       const vw = ctx.measureText(vt).width;
-      const rs = { day: "restarts 00:00 UTC", week: "restarts Monday 00:00 UTC", view: "from the left edge" }[ind.cvdReset];
+      const rs = { day: "restarts 05:30 IST (00:00 UTC)", week: "restarts Monday 05:30 IST (00:00 UTC)", view: "from the left edge" }[ind.cvdReset];
       ctx.font = "10px " + font; ctx.fillStyle = "rgba(255,255,255,.5)";
       ctx.fillText(`${rs} · ${FLOW?.real ? "Binance taker volume" : "estimated from tick volume"}`, 44 + vw + 10, P.top + 15);
       ctx.font = "11px " + font;
@@ -1493,7 +1492,7 @@
       ctx.font = "11px " + getComputedStyle(document.body).fontFamily;
     }
     ctx.fillStyle = C.axis; ctx.textAlign = "center"; ctx.textBaseline = "top";
-    tIdx.forEach(i => ctx.fillText(fmtTime(B.t[i]), X(i), g.volB + 5));
+    tIdx.forEach((i, k) => ctx.fillText(fmtTime(B.t[i], false, k ? B.t[tIdx[k - 1]] : null), X(i), g.volB + 5));
 
     // right side: volume profile
     if (on.prof) {

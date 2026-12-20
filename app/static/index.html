@@ -36,7 +36,7 @@
   <div class="stat"><span class="muted">Equity</span> <b id="equity">–</b></div>
   <span style="flex:1"></span>
 </header>
-<script src="/static/shell.js?v=27"></script>
+<script src="/static/shell.js?v=28"></script>
 <main>
   <section id="sec-bots">
     <h2 class="sec-head">Bots <span id="botCount" class="muted"></span>
@@ -133,7 +133,7 @@ async function refresh() {
 
     $("#evCount").textContent = ev.length ? `· ${ev.length} entries` : "";
     $("#events").replaceChildren(...ev.map(e => el("div", { class: e.level === "error" ? "neg" : "" },
-      `${e.time}  ${e.bot ? "[" + e.bot + "] " : ""}${e.message}`)));
+      `${fmtDateTime(e.time, { sec: true })}  ${e.bot ? "[" + e.bot + "] " : ""}${e.message}`)));
   } catch (e) { /* header shows the error */ }
 }
 
@@ -204,8 +204,8 @@ refresh();
 setInterval(refresh, 3000);
 </script>
 <link rel="stylesheet" href="/static/position_chart.css?v=18">
-<script src="/static/position_chart.js?v=22"></script>
-<script src="/static/datatable.js?v=16"></script>
+<script src="/static/position_chart.js?v=23"></script>
+<script src="/static/datatable.js?v=17"></script>
 <script src="/static/assistant.js?v=2"></script>
 </body>
 </html>

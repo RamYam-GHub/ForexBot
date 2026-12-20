@@ -18,7 +18,7 @@
   <h1><span class="logo">₣</span>Forex Bot <span class="crumb">/ My profile</span></h1>
   <span style="flex:1"></span>
 </header>
-<script src="/static/shell.js?v=27"></script>
+<script src="/static/shell.js?v=28"></script>
 <main>
   <div class="prof-grid">
     <section id="sec-photo">
@@ -88,9 +88,9 @@ function render() {
   const st = me.status === "active" ? ["green", "Active"] : me.status === "pending" ? ["amber", "Awaiting approval"] : ["red", "Inactive"];
   $("#statusBox").replaceChildren(
     el("div", {}, "Status: ", el("span", { class: "pill " + st[0] }, st[1]), "  ", el("span", { class: "pill blue" }, me.role === "admin" ? "Admin" : "Member")),
-    el("div", { class: "hint" }, "Registered " + new Date(me.created_at).toLocaleString()),
-    me.approved_at ? el("div", { class: "hint" }, "Approved " + new Date(me.approved_at).toLocaleString()) : "",
-    me.last_login ? el("div", { class: "hint" }, "Last login " + new Date(me.last_login).toLocaleString()) : "");
+    el("div", { class: "hint" }, "Registered " + fmtDateTime(me.created_at, { tz: true })),
+    me.approved_at ? el("div", { class: "hint" }, "Approved " + fmtDateTime(me.approved_at, { tz: true })) : "",
+    me.last_login ? el("div", { class: "hint" }, "Last login " + fmtDateTime(me.last_login, { tz: true })) : "");
 }
 $("#photoPick").onclick = () => $("#photoFile").click();
 $("#photoFile").onchange = async () => {

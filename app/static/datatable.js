@@ -40,6 +40,8 @@
       return isNaN(n) ? { t: 2, v: cell.dataset.sort.toLowerCase() } : { t: 0, v: n };
     }
     const text = cell.textContent.trim();
+    const dmy = typeof parseDMY === "function" ? parseDMY(text) : NaN;   // DD-MM-YYYY [HH:MM] (site format)
+    if (!isNaN(dmy)) return { t: 1, v: dmy };
     const n = num(text);
     if (n !== null) return { t: 0, v: n };
     if (/\d/.test(text) && /[:\/-]/.test(text) && text.length >= 8) {
