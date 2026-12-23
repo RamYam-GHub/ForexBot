@@ -56,6 +56,32 @@ class Position:
         return d
 
 
+# magic number of orders placed by hand from the Chart page (bots use 260001+, MT5 manual trades 0)
+MANUAL_MAGIC = 990000
+
+
+@dataclass
+class PendingOrder:
+    """A pending (limit / stop) order waiting at the broker for its entry price."""
+    ticket: int
+    symbol: str
+    side: Side
+    kind: str               # "limit" | "stop"
+    volume: float
+    price: float            # entry price
+    sl: float | None
+    tp: float | None
+    magic: int
+    comment: str
+    time: datetime
+
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        d["side"] = self.side.value
+        d["time"] = self.time.isoformat()
+        return d
+
+
 @dataclass
 class ClosedTrade:
     position_id: int

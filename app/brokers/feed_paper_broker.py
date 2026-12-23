@@ -17,7 +17,7 @@ import httpx
 import pandas as pd
 
 from app.brokers.paper_broker import PaperBroker
-from app.models import ClosedTrade, OrderResult, Position, Side, SymbolInfo, Tick
+from app.models import ClosedTrade, OrderResult, PendingOrder, Position, Side, SymbolInfo, Tick
 
 log = logging.getLogger("feedpaper")
 
@@ -108,9 +108,9 @@ class FeedPaperBroker(PaperBroker):
             self._ticks[key] = (time.time(), t)
         info = self.symbol_info(symbol)
         with self._lock:
-            before = len(self._closed)
+            before = (len(self._closed), len(self._orders))
             self._mark(key, t.bid, t.ask, info)
-            if len(self._closed) != before:
+            if (len(self._closed), len(self._orders)) != before:
                 self._save()
         return t
 
@@ -134,6 +134,18 @@ class FeedPaperBroker(PaperBroker):
                 self._save()
         return r
 
+    def pending_order(self, *a, **k) -> OrderResult:
+        r = super().pending_order(*a, **k)
+        with self._lock:
+            self._save()
+        return r
+
+    def cancel_order(self, ticket) -> OrderResult:
+        r = super().cancel_order(ticket)
+        with self._lock:
+            self._save()
+        return r
+
     def close_position(self, position) -> OrderResult:
         r = super().close_position(position)
         with self._lock:
@@ -146,6 +158,7 @@ class FeedPaperBroker(PaperBroker):
             return
         data = {"balance": self._balance, "next_ticket": self._next_ticket,
                 "positions": [p.to_dict() for p in self._positions.values()],
+                "orders": [o.to_dict() for o in self._orders.values()],
                 "closed": [c.to_dict() for c in self._closed[-5000:]]}
         tmp = self._state_file.with_suffix(".tmp")
         try:
@@ -166,6 +179,10 @@ class FeedPaperBroker(PaperBroker):
                 p["side"] = Side(p["side"])
                 p["open_time"] = datetime.fromisoformat(p["open_time"])
                 self._positions[p["ticket"]] = Position(**p)
+            for o in d.get("orders", []):
+                o["side"] = Side(o["side"])
+                o["time"] = datetime.fromisoformat(o["time"])
+                self._orders[o["ticket"]] = PendingOrder(**o)
             for c in d.get("closed", []):
                 c["side"] = Side(c["side"])
                 c["open_time"] = datetime.fromisoformat(c["open_time"])

@@ -76,6 +76,25 @@
   .strat-box .sb-head i { width:18px; height:3px; border-radius:2px; display:inline-block; }
   .strat-box ul { margin:6px 0 0; padding-left:18px; color:var(--muted); line-height:1.55; }
   .strat-box.err { color:var(--red-emphasis); }
+  /* order panel (admin): entry / SL / TP set by typing, picking on the chart or dragging their lines */
+  .ord { margin-top:10px; border:1px solid var(--line); border-radius:var(--radius); padding:10px 12px; font-size:13px; }
+  .ord-head { display:flex; gap:8px 16px; flex-wrap:wrap; align-items:baseline; margin-bottom:8px; }
+  .ord-head b { font-size:14px; }
+  .ord-row { display:flex; gap:10px 14px; flex-wrap:wrap; align-items:flex-end; }
+  .ord-row label { display:flex; flex-direction:column; gap:3px; font-size:12px; color:var(--muted); }
+  .ord-row input { width:8.5em; font: 600 13px var(--mono); }
+  .ord-row input#ordLots { width:5.5em; }
+  .ord-px { display:inline-flex; gap:4px; align-items:flex-end; }
+  .ord-px button { min-height:30px; padding:0 8px; }
+  .ord-px button.on { background:var(--accent); color:#fff; }
+  #ordSide button[data-v="buy"].on { background:var(--green); } #ordSide button[data-v="sell"].on { background:var(--red-emphasis); }
+  .ord-sum { margin-top:8px; display:flex; gap:6px 18px; flex-wrap:wrap; font-size:12.5px; color:var(--muted); }
+  .ord-sum b { color:var(--text); font: 600 13px var(--mono); }
+  .ord-sum .bad { color:var(--red-emphasis); font-weight:600; }
+  .ord-confirm { margin-top:10px; border:1px solid #d4a72c; background:#fff8c5; border-radius:var(--radius); padding:10px 12px; }
+  .ord-confirm p { margin:0 0 8px; } .ord-confirm .warn { color:var(--red-emphasis); font-weight:600; }
+  .ord-msg { margin-top:8px; font-weight:600; } .ord-msg.err { color:var(--red-emphasis); } .ord-msg.ok { color:var(--green); }
+  #ordList { margin-top:10px; }
   .help dt { font-weight:600; margin-top:10px; } .help dd { margin:2px 0 0; color:var(--muted); font-size:13px; line-height:1.55; }
 </style>
 <link rel="stylesheet" href="/static/datatable.css?v=15">
@@ -116,6 +135,7 @@
           <option value="">Off</option><option value="High">High impact</option><option value="Medium">High + medium</option>
           <option value="Low">All</option></select></label>
       <div class="chips" id="inds" aria-label="Indicators"></div>
+      <button type="button" id="ordToggle" hidden title="Place a market or pending order on your default account, with SL / TP set on the chart">🖐 Order</button>
       <button type="button" id="fullscreen" title="Show the market chart on the whole screen (Esc to leave)">⛶ Full screen</button>
       <div class="chips" id="layers"></div>
     </div>
@@ -127,6 +147,32 @@
     </div>
     <div class="mk-range"><span id="rangeTxt"></span>
       <span>Wheel = zoom · drag = pan · double-click = back to latest · drag the price axis = squeeze / stretch prices, wheel on it = move prices up / down, ↺ Auto or double-click it = fit again · drag the window or its edges in the slider below the chart</span></div>
+    <div class="ord" id="ordPanel" hidden>
+      <div class="ord-head"><b>Place order</b><span class="muted" id="ordAcct">Default account: …</span></div>
+      <div class="ord-row">
+        <div class="seg" id="ordSide" role="group" aria-label="Order side">
+          <button type="button" data-v="buy" class="on">BUY</button><button type="button" data-v="sell">SELL</button></div>
+        <label>Order type <select id="ordType">
+          <option value="market">Market (now)</option><option value="pending">Pending at entry price</option></select></label>
+        <label>Lots <input id="ordLots" type="number" min="0.01" step="0.01" value="0.01"></label>
+        <span class="ord-px"><label>Entry <input id="ordEntry" type="number" step="any" placeholder="market"></label>
+          <button type="button" data-pick="entry" title="Click the chart to set the entry price">⌖</button></span>
+        <span class="ord-px"><label>Stop loss <input id="ordSl" type="number" step="any" placeholder="none"></label>
+          <button type="button" data-pick="sl" title="Click the chart to set the stop loss">⌖</button></span>
+        <span class="ord-px"><label>Take profit <input id="ordTp" type="number" step="any" placeholder="none"></label>
+          <button type="button" data-pick="tp" title="Click the chart to set the take profit">⌖</button></span>
+        <button type="button" id="ordAtr" title="Stop loss 1 × ATR(14) and take profit 2 × ATR(14) from the entry, on this timeframe">SL / TP from ATR</button>
+        <button type="button" id="ordClear">Clear</button>
+        <button type="button" class="primary" id="ordReview">Review order…</button>
+      </div>
+      <div class="ord-sum" id="ordSum"></div>
+      <div class="ord-confirm" id="ordConfirm" hidden></div>
+      <div class="ord-msg" id="ordMsg"></div>
+      <div class="scroll"><table id="ordList"></table></div>
+      <p class="muted" style="margin:8px 0 0;font-size:12px">⌖ then click the chart sets a price; drag the Entry / SL / TP lines on the chart to move them.
+        A pending order is a <b>limit</b> (buy below / sell above the price) or a <b>stop</b> (buy above / sell below), chosen from where the entry is.
+        Manual orders aren't managed by any bot (no trailing, no break-even) and the kill switch doesn't close them.</p>
+    </div>
     <div class="strat-box" id="stratBox" hidden></div>
     <div class="legend">
       <span><svg width="12" height="12"><path d="M6 1 11 6 6 11 1 6Z" fill="#bf8700"/></svg>Absorption</span>
@@ -186,6 +232,6 @@
 <script src="/static/common.js?v=20"></script>
 <script src="/static/datatable.js?v=17"></script>
 <script src="/static/symbols.js?v=14"></script>
-<script src="/static/chart.js?v=19"></script>
+<script src="/static/chart.js?v=20"></script>
 </body>
 </html>

@@ -3,7 +3,7 @@ from datetime import datetime
 
 import pandas as pd
 
-from app.models import ClosedTrade, OrderResult, Position, Side, SymbolInfo, Tick
+from app.models import ClosedTrade, OrderResult, PendingOrder, Position, Side, SymbolInfo, Tick
 
 
 class Broker(ABC):
@@ -58,6 +58,18 @@ class Broker(ABC):
     @abstractmethod
     def market_order(self, symbol: str, side: Side, volume: float, sl: float | None,
                      tp: float | None, magic: int, comment: str = "") -> OrderResult: ...
+
+    def pending_order(self, symbol: str, side: Side, kind: str, price: float, volume: float,
+                      sl: float | None, tp: float | None, magic: int, comment: str = "") -> OrderResult:
+        """Place a limit or stop order that fills when the market reaches `price`."""
+        return OrderResult(False, None, None, f"{self.name} broker does not support pending orders")
+
+    def orders(self, symbol: str | None = None, magic: int | None = None) -> list[PendingOrder]:
+        """Pending orders still waiting for their entry price."""
+        return []
+
+    def cancel_order(self, ticket: int) -> OrderResult:
+        return OrderResult(False, ticket, None, f"{self.name} broker does not support pending orders")
 
     @abstractmethod
     def modify_sl_tp(self, position: Position, sl: float | None, tp: float | None) -> OrderResult: ...

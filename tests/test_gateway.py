@@ -324,7 +324,8 @@ def test_members_have_no_advisor_settings_or_ideas():
         assert r.status_code == 303 and r.headers["location"] == "/", page
     for method, path in [("GET", "/api/advisor/status"), ("POST", "/api/advisor/run"), ("GET", "/api/recommendations"),
                          ("GET", "/api/ideas?strategy=sma_cross"), ("POST", "/api/ideas/apply"),
-                         ("GET", "/api/settings"), ("PUT", "/api/settings")]:
+                         ("GET", "/api/settings"), ("PUT", "/api/settings"), ("GET", "/api/manual"),
+                         ("POST", "/api/manual/order"), ("DELETE", "/api/manual/orders/1")]:
         assert c.request(method, path).status_code == 403, path
     assert c.get("/strategies").status_code == 200
     assert c.get("/chart").status_code == 200            # the market chart page is open to members

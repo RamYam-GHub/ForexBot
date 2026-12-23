@@ -57,17 +57,24 @@ class BacktestConfig:
     volume_step: float = 0.01
     volume_max: float = 100.0
     max_positions: int = 1               # multi-position strategies only (the grid): trades open at once
+    trade_from: object = None            # pd.Timestamp: no entries before it (the candles before are warm-up only)
 
 
 def run_backtest(df: pd.DataFrame, strategy: Strategy, cfg: BacktestConfig) -> dict:
     df = df[[k for k in ("open", "high", "low", "close", "volume") if k in df]].dropna(subset=["open", "high", "low", "close"])
     orders = strategy.generate_orders(df)          # strategies with their own SL/TP price levels
+    pre = (df.index < cfg.trade_from) if cfg.trade_from is not None else None   # warm-up candles: no entries
+    if orders is not None and pre is not None and pre.any():
+        orders = orders.copy()
+        orders.loc[pre, "signal"] = 0
     if orders is not None:
         signals = orders["signal"].to_numpy()
         lv_sl, lv_tp = orders["sl"].to_numpy(), orders["tp"].to_numpy()
         lv_max = orders["max_entry"].to_numpy() if "max_entry" in orders else np.full(len(df), np.nan)
     else:
-        signals = strategy.generate_signals(df).to_numpy()
+        signals = strategy.generate_signals(df).to_numpy().copy()
+        if pre is not None:
+            signals[pre] = 0
     ex = strategy.generate_exits(df)              # the strategy's own exit rule (e.g. Donchian exit channel)
     exits = ex.to_numpy() if ex is not None else None
     if strategy.multi_position and orders is not None:

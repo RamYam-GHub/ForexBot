@@ -540,7 +540,7 @@ def restart_service(request: Request, ctx: Ctx = Depends(active)):
 _HOP = {"content-length", "transfer-encoding", "connection", "content-encoding"}
 
 
-ADMIN_ONLY_API = ("advisor", "recommendations", "ideas", "settings", "limits")   # Advisor, Settings, ideas, limits
+ADMIN_ONLY_API = ("advisor", "recommendations", "ideas", "settings", "limits", "manual")   # Advisor, Settings, ideas, limits, chart orders
 
 
 @app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH"])

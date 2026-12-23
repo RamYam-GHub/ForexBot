@@ -599,6 +599,7 @@
       lastErr = "";
       msg(n ? "" : "No candles for " + sym + " " + tf);
       renderTop(); draw(); renderEvents(); renderBook();
+      if (ORD.open) { if (reset) { ORD.info = null; oLoad(true); } else oRender(); }
       if (strat) loadStrategy();
       loadNews();
       if (needFlow()) loadFlow();
@@ -1482,6 +1483,7 @@
         axisTag(ctx, g, ye, (yb < g.mainT ? "▲ " : "▼ ") + fmt(D.bid), up ? C.up : C.down);
       }
     }
+    paintOrder(ctx, g, S);                                       // order panel: entry / SL / TP lines
     if (yMan.on) {                                               // manual price scale: an "Auto" button resets it
       const b = autoBtn(g), hov = mouse && mouse.x >= b.x0 && mouse.x <= b.x1 && mouse.y >= b.y0 && mouse.y <= b.y1;
       ctx.fillStyle = hov ? "#0969da" : "#ddf4ff"; ctx.strokeStyle = "#0969da";
@@ -1621,6 +1623,7 @@
     showNewsTip(nh, mouse?.x, mouse?.y);
     cv.style.cursor = axDrag ? "ns-resize" : drag ? "grabbing" : nh && newsHitAt(mouse.x, mouse.y) ? "pointer"
       : mouse && onAxis(mouse.x, mouse.y, g) ? (yMan.on && (b => mouse.y >= b.y0 && mouse.y <= b.y1)(autoBtn(g)) ? "pointer" : "ns-resize") : "";
+    if (ORD.drag || ORD.hover) cv.style.cursor = "ns-resize";
     // crosshair + tooltip
     if (mouse && !drag && !nh && mouse.x < g.x1 && mouse.y < g.volB) {
       const i = Math.max(view.s, Math.min(e - 1, view.s + Math.floor(mouse.x / bw)));
@@ -1816,6 +1819,16 @@
     const hit = newsHitAt(ev.offsetX, ev.offsetY);
     if (hit) { location.href = `/news?event=${encodeURIComponent(hit.list[0].id)}`; return; }   // flag: open its history
     if (!B) return;
+    if (ORD.pick && lastS) {                                     // order panel ⌖: this click sets the price
+      const g1 = geom();
+      if (ev.offsetX < g1.x1 && ev.offsetY > g1.mainT && ev.offsetY < g1.mainB) {
+        const k = ORD.pick; ORD.pick = null;
+        if (k === "entry") ORD.type = "pending";
+        oSet(k, lastS.p(ev.offsetY)); return;
+      }
+    }
+    const oh = oHit(ev.offsetX, ev.offsetY);
+    if (oh) { ORD.drag = oh; cv.setPointerCapture(ev.pointerId); draw(); return; }   // drag an Entry / SL / TP line
     const g0 = geom();
     if (yMan.on) { const b = autoBtn(g0);
       if (ev.offsetX >= b.x0 && ev.offsetX <= b.x1 && ev.offsetY >= b.y0 && ev.offsetY <= b.y1) { yMan.on = false; draw(); return; } }
@@ -1831,6 +1844,11 @@
   });
   cv.addEventListener("pointermove", ev => {
     mouse = { x: ev.offsetX, y: ev.offsetY };
+    if (ORD.drag) {
+      if (lastS) { oIn[ORD.drag].value = String(rp(lastS.p(ev.offsetY))); ORD.plan = null; $("#ordConfirm").hidden = true; oRender(); }
+      draw(); return;
+    }
+    ORD.hover = drag || axDrag ? null : oHit(ev.offsetX, ev.offsetY);
     if (axDrag) {                                                // down = squeeze (more prices), up = stretch
       const f = Math.exp((ev.clientY - axDrag.y) * 0.006), mid = (axDrag.lo + axDrag.hi) / 2, half = (axDrag.hi - axDrag.lo) / 2 * f;
       yMan.lo = mid - half; yMan.hi = mid + half; draw(); return;
@@ -1845,10 +1863,10 @@
       clampView(); after();
     } else draw();
   });
-  const endDrag = () => { if (axDrag) { axDrag = null; draw(); } if (drag) { drag = null; cv.style.cursor = ""; renderEvents(); } };
+  const endDrag = () => { if (ORD.drag) { ORD.drag = null; draw(); } if (axDrag) { axDrag = null; draw(); } if (drag) { drag = null; cv.style.cursor = ""; renderEvents(); } };
   cv.addEventListener("pointerup", endDrag);
   cv.addEventListener("pointercancel", endDrag);
-  cv.addEventListener("pointerleave", () => { mouse = null; $("#newsTip").hidden = true; draw(); });
+  cv.addEventListener("pointerleave", () => { mouse = null; ORD.hover = null; $("#newsTip").hidden = true; draw(); });
   cv.addEventListener("dblclick", ev => {
     if (onAxis(ev.offsetX, ev.offsetY, geom())) { yMan.on = false; draw(); return; }   // double-click the price axis: automatic again
     view.n = Math.min(150, len()); view.s = len() - view.n; clampView(); after(); });
@@ -1882,6 +1900,210 @@
   const endNav = () => { navDrag = null; };
   nav.addEventListener("pointerup", endNav);
   nav.addEventListener("pointercancel", endNav);
+
+  // ------------------------------------------------------------------ manual order panel (admins)
+  // Entry / SL / TP are typed, picked on the chart (⌖ then click) or set by dragging their lines. The order goes to the
+  // account this login is on (the default / active account); the server checks it again before placing it.
+  const ORD = { open: false, side: "buy", type: "market", info: null, orders: [], positions: [], halted: false,
+                pick: null, drag: null, hover: null, plan: null, busy: false, acct: "", seq: 0 };
+  const isAdmin = !window.FB_ME || window.FB_ME.role === "admin";
+  const oIn = { entry: $("#ordEntry"), sl: $("#ordSl"), tp: $("#ordTp"), lots: $("#ordLots") };
+  const OCOL = { entry: "#0969da", sl: "#cf222e", tp: "#1a7f37", pend: "#8250df", pos: "#57606a" };
+  const num = v => (v === "" || v == null || isNaN(+v) ? null : +v);
+  const rp = p => +(+p).toFixed(D?.digits ?? 5);
+  const oBuy = () => ORD.side === "buy";
+  const oEntry = () => ORD.type === "market" ? (D ? (oBuy() ? D.ask : D.bid) : null) : num(oIn.entry.value);
+  const oLvl = k => k === "entry" ? oEntry() : num(oIn[k].value);
+  function oCalc() {
+    const e = oEntry(), sl = num(oIn.sl.value), tp = num(oIn.tp.value), lots = num(oIn.lots.value) || 0, i = ORD.info;
+    const pip = i?.pip || D?.pip, ppl = i ? i.pip_value_per_lot * lots : null, bad = [];
+    if (e == null) return { bad: ORD.type === "pending" ? ["set the entry price"] : [] };
+    const buy = oBuy();
+    if (sl != null && (buy ? sl >= e : sl <= e)) bad.push(`stop loss must be ${buy ? "below" : "above"} the entry`);
+    if (tp != null && (buy ? tp <= e : tp >= e)) bad.push(`take profit must be ${buy ? "above" : "below"} the entry`);
+    let kind = null;
+    if (ORD.type === "pending" && D) { const m = buy ? D.ask : D.bid;
+      kind = buy ? (e < m ? "limit" : "stop") : (e > m ? "limit" : "stop"); }
+    const slP = sl != null ? Math.abs(e - sl) / pip : null, tpP = tp != null ? Math.abs(tp - e) / pip : null;
+    return { e, sl, tp, lots, kind, slP, tpP, risk: slP != null && ppl != null ? slP * ppl : null,
+             reward: tpP != null && ppl != null ? tpP * ppl : null, rr: slP && tpP ? tpP / slP : null, bad };
+  }
+  const usd = v => "$" + v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  function oRender() {
+    if (!ORD.open) return;
+    document.querySelectorAll("#ordSide button").forEach(b => b.classList.toggle("on", b.dataset.v === ORD.side));
+    document.querySelectorAll("[data-pick]").forEach(b => b.classList.toggle("on", ORD.pick === b.dataset.pick));
+    $("#ordType").value = ORD.type;
+    oIn.entry.disabled = ORD.type === "market";
+    if (ORD.type === "market") oIn.entry.value = "";
+    oIn.entry.placeholder = ORD.type === "market" ? (D ? "market ≈ " + fmt(oEntry()) : "market") : "price";
+    $("#ordReview").textContent = `Review ${oBuy() ? "BUY" : "SELL"} order…`;
+    $("#ordReview").disabled = ORD.busy || ORD.halted || !ORD.info;
+    const c = oCalc(), s = $("#ordSum");
+    const kids = [];
+    if (ORD.halted) kids.push(el("span", { class: "bad" }, "Trading is halted (kill switch / daily loss limit): resume it on the Dashboard first."));
+    if (c.e != null) kids.push(el("span", {}, ORD.type === "market" ? "Market " : `${(c.kind || "").toUpperCase()} at `, el("b", {}, fmt(c.e))));
+    kids.push(el("span", {}, "SL ", el("b", {}, c.sl != null ? `${fmt(c.sl)} · ${c.slP.toFixed(1)} pips` : "none"),
+      c.risk != null ? el("b", { style: "color:var(--red-emphasis)" }, ` −${usd(c.risk)}`) : ""));
+    kids.push(el("span", {}, "TP ", el("b", {}, c.tp != null ? `${fmt(c.tp)} · ${c.tpP.toFixed(1)} pips` : "none"),
+      c.reward != null ? el("b", { style: "color:var(--green)" }, ` +${usd(c.reward)}`) : ""));
+    if (c.rr) kids.push(el("span", {}, "Risk : reward ", el("b", {}, `1 : ${c.rr.toFixed(2)}`)));
+    if (ORD.info) kids.push(el("span", {}, `Lots ${ORD.info.volume_min}–${ORD.info.volume_max}, step ${ORD.info.volume_step}` +
+      (ORD.info.stops_level_pips ? ` · min SL/TP distance ${ORD.info.stops_level_pips} pips` : "")));
+    (c.bad || []).forEach(b => kids.push(el("span", { class: "bad" }, "⚠ " + b)));
+    s.replaceChildren(...kids);
+    oList();
+  }
+  function oMsg(t, cls = "") { const m = $("#ordMsg"); m.textContent = t || ""; m.className = "ord-msg " + cls; }
+  function oList() {
+    const t = $("#ordList"), rows = [];
+    ORD.orders.forEach(o => {
+      const b = el("button", { type: "button", class: "danger", onclick: async ev => {
+        if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Confirm cancel"; return; }
+        b.disabled = true;
+        try { await api(`/api/manual/orders/${o.ticket}`, { method: "DELETE" }); oMsg(`Pending order #${o.ticket} cancelled.`, "ok"); }
+        catch (e) { oMsg(e.message, "err"); }
+        oLoad(); } }, "Cancel");
+      rows.push(el("tr", {}, el("td", {}, "Pending " + o.kind), el("td", {}, o.symbol),
+        el("td", { class: o.side === "buy" ? "ev-buy" : "ev-sell" }, o.side.toUpperCase()), el("td", {}, o.volume),
+        el("td", {}, o.price), el("td", {}, o.sl ?? "–"), el("td", {}, o.tp ?? "–"), el("td", {}, "–"),
+        el("td", {}, fmtDateTime(o.time)), el("td", {}, `#${o.ticket}`, " ", b)));
+    });
+    ORD.positions.forEach(p => rows.push(el("tr", {}, el("td", {}, "Open"), el("td", {}, p.symbol),
+      el("td", { class: p.side === "buy" ? "ev-buy" : "ev-sell" }, p.side.toUpperCase()), el("td", {}, p.volume),
+      el("td", {}, p.open_price), el("td", {}, p.sl ?? "–"), el("td", {}, p.tp ?? "–"),
+      el("td", { class: p.profit >= 0 ? "pos" : "neg" }, money(p.profit)), el("td", {}, fmtDateTime(p.open_time)),
+      el("td", { class: "muted" }, `#${p.ticket} · close it on the Dashboard`))));
+    if (!rows.length) { t.replaceChildren(el("caption", { class: "muted", style: "text-align:left" }, "No manual orders or positions on this account.")); return; }
+    table(t, ["Status", "Symbol", "Side", "Lots", "Entry", "SL", "TP", "P/L", "Time (IST)", ""], rows);
+  }
+  async function oLoad(withInfo = false) {
+    if (!ORD.open) return;
+    const my = ++ORD.seq;
+    try {
+      const d = await api(`/api/manual${withInfo || !ORD.info || ORD.info.sym !== sym ? "?symbol=" + encodeURIComponent(sym) : ""}`);
+      if (my !== ORD.seq) return;
+      if (d.symbol) { ORD.info = { ...d.symbol, sym };
+        const st = d.symbol.volume_step; oIn.lots.step = st; oIn.lots.min = d.symbol.volume_min;
+        const pstep = (10 ** -d.symbol.digits).toFixed(d.symbol.digits);
+        ["entry", "sl", "tp"].forEach(k => oIn[k].step = pstep); }
+      ORD.orders = d.orders; ORD.positions = d.positions; ORD.halted = d.halted;
+      if (!ORD.acct) ORD.acct = d.broker === "paper" ? "paper account" : `MT5 account${d.account?.login ? " #" + d.account.login : ""}`;
+      $("#ordAcct").textContent = "Default account: " + ORD.acct;
+    } catch (e) { if (my === ORD.seq) oMsg(e.message, "err"); }
+    oRender(); draw();
+  }
+  async function oAcct() {          // the account label from the gateway (absent on a direct worker)
+    try { const s = await api("/me/service"); const a = s.account;
+      if (a) ORD.acct = `${a.label} (${a.kind === "paper" ? "paper" : "MT5" + (a.mt5_login ? " #" + a.mt5_login : "")})`; } catch { }
+    if (ORD.acct) $("#ordAcct").textContent = "Default account: " + ORD.acct;
+  }
+  function oSet(k, p) { oIn[k].value = p == null ? "" : String(rp(p)); ORD.plan = null; $("#ordConfirm").hidden = true; oRender(); draw(); }
+  function oToggle(v) {
+    ORD.open = v; put("order", v ? "1" : "0");
+    $("#ordPanel").hidden = !v; $("#ordToggle").classList.toggle("primary", v);
+    if (v) { oAcct(); oLoad(true); } else { ORD.pick = null; }
+    draw();
+  }
+  if (isAdmin) {
+    $("#ordToggle").hidden = false;
+    $("#ordToggle").onclick = () => oToggle(!ORD.open);
+    document.querySelectorAll("#ordSide button").forEach(b => b.onclick = () => { ORD.side = b.dataset.v; oSet("sl", num(oIn.sl.value)); });
+    $("#ordType").onchange = e => { ORD.type = e.target.value;
+      if (ORD.type === "pending" && !num(oIn.entry.value) && D) oIn.entry.value = String(rp(oBuy() ? D.ask : D.bid));
+      oSet("sl", num(oIn.sl.value)); };
+    Object.values(oIn).forEach(i => i.addEventListener("input", () => { ORD.plan = null; $("#ordConfirm").hidden = true; oRender(); draw(); }));
+    document.querySelectorAll("[data-pick]").forEach(b => b.onclick = () => {
+      const k = b.dataset.pick;
+      if (k === "entry" && ORD.type === "market") { ORD.type = "pending"; }
+      ORD.pick = ORD.pick === k ? null : k; oRender(); });
+    $("#ordAtr").onclick = () => {
+      const e = oEntry();
+      if (e == null || !B || len() < 16) { oMsg("Set the entry first (or choose Market).", "err"); return; }
+      let s = 0; for (let i = len() - 15; i < len() - 1; i++) s += Math.max(B.h[i], B.c[i - 1]) - Math.min(B.l[i], B.c[i - 1]);
+      const a = s / 14, d = oBuy() ? 1 : -1;
+      oIn.sl.value = String(rp(e - d * a)); oSet("tp", e + d * 2 * a);
+      oMsg(`ATR(14) on ${tf} = ${fmt(a)}: SL 1 × ATR, TP 2 × ATR.`);
+    };
+    $("#ordClear").onclick = () => { oIn.entry.value = oIn.sl.value = oIn.tp.value = ""; ORD.pick = null; oMsg(""); oSet("sl", null); };
+    $("#ordReview").onclick = async () => {
+      const c = oCalc();
+      if (c.bad?.length) { oMsg("Fix: " + c.bad.join("; "), "err"); return; }
+      const body = { symbol: sym, side: ORD.side, type: ORD.type, entry: ORD.type === "pending" ? c.e : null,
+                     sl: c.sl, tp: c.tp, volume: c.lots };
+      ORD.busy = true; oRender(); oMsg("Checking…");
+      try {
+        const p = await api("/api/manual/order", { method: "POST", body: JSON.stringify({ ...body, check_only: true }) });
+        ORD.plan = body; oMsg("");
+        const box = $("#ordConfirm"), what = p.type === "market" ? `at market (about ${p.entry})` : `${p.kind.toUpperCase()} at ${p.entry}`;
+        box.replaceChildren(
+          el("p", {}, el("b", {}, `${p.side.toUpperCase()} ${p.volume} lot ${p.symbol} ${what}`), ` on ${ORD.acct || "your default account"}.`),
+          el("p", {}, `Stop loss ${p.sl ?? "none"}${p.sl != null ? ` (${p.sl_pips} pips, −${usd(p.risk)})` : ""} · ` +
+                      `Take profit ${p.tp ?? "none"}${p.tp != null ? ` (${p.tp_pips} pips, +${usd(p.reward)})` : ""}` +
+                      (p.rr ? ` · risk : reward 1 : ${p.rr}` : "")),
+          p.sl == null ? el("p", { class: "warn" }, "⚠ No stop loss: the loss on this trade is not limited.") : "",
+          p.type === "market" ? el("p", { class: "muted" }, "A market order fills at the price when you confirm, which may differ slightly.") : "",
+          el("div", { style: "display:flex;gap:8px" },
+            el("button", { type: "button", class: "primary", onclick: oPlace }, `Place ${p.side.toUpperCase()} order`),
+            el("button", { type: "button", onclick: () => { box.hidden = true; ORD.plan = null; } }, "Back")));
+        box.hidden = false;
+      } catch (e) { oMsg(e.message, "err"); }
+      ORD.busy = false; oRender();
+    };
+    if (get("order") === "1") oToggle(true);
+    setInterval(() => { if (ORD.open && !document.hidden) oLoad(); }, 5000);
+    document.addEventListener("keydown", ev => { if (ev.key === "Escape" && ORD.pick) { ORD.pick = null; oRender(); } });
+  }
+  async function oPlace(ev) {
+    if (!ORD.plan) return;
+    ev.target.disabled = true;
+    try {
+      const r = await api("/api/manual/order", { method: "POST", body: JSON.stringify(ORD.plan) });
+      $("#ordConfirm").hidden = true; ORD.plan = null;
+      oMsg(r.type === "market" ? `Order #${r.ticket} filled at ${r.price ?? r.entry}.` : `Pending ${r.kind} order #${r.ticket} placed at ${r.entry}.`, "ok");
+    } catch (e) { oMsg(e.message, "err"); ev.target.disabled = false; }
+    oLoad();
+  }
+  // chart drawing: the order's lines (draggable), plus this symbol's pending manual orders and open manual positions
+  function paintOrder(ctx, g, S) {
+    if (!ORD.open) return;
+    const same = s => (s || "").toUpperCase() === sym.toUpperCase() || (ORD.info && s === ORD.info.name);
+    const marks = [];
+    ORD.orders.filter(o => same(o.symbol)).forEach(o => marks.push([o.price, OCOL.pend, `${o.side.toUpperCase()} ${o.kind.toUpperCase()} ${o.volume} #${o.ticket}`, [2, 3]]));
+    ORD.positions.filter(p => same(p.symbol)).forEach(p => marks.push([p.open_price, OCOL.pos, `${p.side.toUpperCase()} ${p.volume} #${p.ticket} ${p.profit >= 0 ? "+" : ""}${money(p.profit)}`, [2, 3]]));
+    const c = oCalc();
+    const mine = [["entry", c.e, ORD.type === "market" ? "Entry (market)" : `Entry ${(c.kind || "").toUpperCase()}`],
+                  ["sl", c.sl, "SL" + (c.risk != null ? " −" + usd(c.risk) : "")], ["tp", c.tp, "TP" + (c.reward != null ? " +" + usd(c.reward) : "")]];
+    ctx.save(); ctx.beginPath(); ctx.rect(0, g.mainT, g.x1, g.mainB - g.mainT); ctx.clip();
+    ctx.font = "600 11px " + getComputedStyle(document.body).fontFamily; ctx.textBaseline = "bottom"; ctx.textAlign = "left";
+    const label = (y, t, col) => { const w = ctx.measureText(t).width + 10; ctx.fillStyle = "rgba(255,255,255,.9)"; ctx.fillRect(6, y - 16, w, 15);
+      ctx.fillStyle = col; ctx.fillText(t, 11, y - 3); };
+    marks.forEach(([p, col, t, dash]) => { const y = Math.round(S.y(p)) + .5; ctx.strokeStyle = col; ctx.setLineDash(dash); line(ctx, 0, y, g.x1, y); ctx.setLineDash([]); label(y, t, col); });
+    if (c.e != null && c.sl != null) { ctx.fillStyle = "rgba(207,34,46,.07)"; const a = S.y(c.e), b = S.y(c.sl); ctx.fillRect(0, Math.min(a, b), g.x1, Math.abs(a - b)); }
+    if (c.e != null && c.tp != null) { ctx.fillStyle = "rgba(26,127,55,.07)"; const a = S.y(c.e), b = S.y(c.tp); ctx.fillRect(0, Math.min(a, b), g.x1, Math.abs(a - b)); }
+    mine.forEach(([k, p, t]) => { if (p == null) return; const y = Math.round(S.y(p)) + .5, act = ORD.drag === k || ORD.hover === k;
+      ctx.strokeStyle = OCOL[k]; ctx.lineWidth = act ? 2.5 : 1.5; ctx.setLineDash(k === "entry" && ORD.type === "market" ? [6, 4] : []);
+      line(ctx, 0, y, g.x1, y); ctx.setLineDash([]); ctx.lineWidth = 1; label(y, t + (k !== "entry" || ORD.type === "pending" ? "  ⇕ drag" : ""), OCOL[k]); });
+    ctx.restore();
+    mine.forEach(([k, p]) => { if (p == null) return; const y = S.y(p); if (y >= g.mainT && y <= g.mainB) axisTag(ctx, g, y, fmt(p), OCOL[k]); });
+    if (ORD.pick && mouse && mouse.x < g.x1 && mouse.y > g.mainT && mouse.y < g.mainB) {
+      ctx.fillStyle = OCOL[ORD.pick]; ctx.font = "600 11px " + getComputedStyle(document.body).fontFamily; ctx.textAlign = "left"; ctx.textBaseline = "bottom";
+      ctx.fillText(`Click to set ${ORD.pick === "sl" ? "stop loss" : ORD.pick === "tp" ? "take profit" : "entry"} at ${fmt(S.p(mouse.y))}  (Esc = cancel)`, mouse.x + 12, mouse.y - 6);
+    }
+  }
+  // which of the order's lines (entry only when pending) is under the pointer
+  function oHit(x, y) {
+    if (!ORD.open || !lastS) return null;
+    const g = geom();
+    if (x > g.axX + AX || y < g.mainT || y > g.mainB) return null;
+    let best = null, bd = 8;
+    for (const k of ["sl", "tp", "entry"]) {
+      if (k === "entry" && ORD.type === "market") continue;
+      const p = oLvl(k); if (p == null) continue;
+      const d = Math.abs(lastS.y(p) - y); if (d <= bd) { bd = d; best = k; }
+    }
+    return best;
+  }
 
   // full screen: the whole Market chart section
   // Real full screen when the browser allows it; otherwise the section fills the browser window (Esc leaves).

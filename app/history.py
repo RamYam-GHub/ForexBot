@@ -2,7 +2,7 @@
 from datetime import datetime
 
 from app.brokers.base import Broker
-from app.models import BotConfig, ClosedTrade, Side
+from app.models import MANUAL_MAGIC, BotConfig, ClosedTrade, Side
 
 
 def trade_pips(t: ClosedTrade, pip: float) -> float:
@@ -36,7 +36,8 @@ def build_history(broker: Broker, bots: list[BotConfig], since: datetime, until:
             continue
         d = t.to_dict()
         d["bot_id"] = bot.id if bot else None
-        d["bot_name"] = bot.name if bot else ("Manual / other" if t.magic == 0 else f"magic {t.magic}")
+        d["bot_name"] = bot.name if bot else ("Manual (chart)" if t.magic == MANUAL_MAGIC else
+                                              "Manual / other" if t.magic == 0 else f"magic {t.magic}")
         d["pips"] = trade_pips(t, pip_of(t.symbol))
         d["duration_min"] = round((t.close_time - t.open_time).total_seconds() / 60, 1)
         rows.append(d)

@@ -13,7 +13,9 @@ from app.brokers.base import Broker
 from app.close_reasons import CloseReasons
 from app.config import Settings
 from app.history import trade_pips
-from app.models import TIMEFRAME_SECONDS, BotConfig, Position, Side, SymbolInfo, atr_stops, atr_trail, resolve_stops
+from app.manual_orders import plan_order
+from app.models import (MANUAL_MAGIC, TIMEFRAME_SECONDS, BotConfig, Position, Side, SymbolInfo, atr_stops,
+                        atr_trail, resolve_stops)
 from app.indicators import atr
 from app.notifier import TelegramNotifier, esc
 from app.risk import DailyLossGuard, lots_for_risk, normalize_volume
@@ -605,6 +607,49 @@ class TradingEngine:
                 self._event("info" if r.ok else "error", f"Kill switch close #{p.ticket}: {r.message}")
         self.notifier.send(f"🛑 <b>Kill switch</b> ({esc(reason)})\nAll bots disabled, {closed} position(s) closed.")
         return closed
+
+    # ---------- manual orders (Chart page) ----------
+    def manual_order(self, symbol: str, side: Side, order_type: str, entry: float | None, sl: float | None,
+                     tp: float | None, volume: float, check_only: bool = False) -> dict:
+        """Check, then (unless check_only) place a hand-made order on this account. Raises ValueError."""
+        with self._lock:
+            if self.halted:
+                raise ValueError("Trading is halted (kill switch / daily loss limit). Resume trading first.")
+            info = self.broker.symbol_info(symbol)
+            tick = self.broker.get_tick(symbol)
+            plan = plan_order(info, tick, side, order_type, entry, sl, tp, volume)
+            plan["symbol"] = info.name
+            if check_only:
+                return plan
+            what = f"{side.value.upper()} {plan['volume']} {info.name}"
+            if order_type == "market":
+                r = self.broker.market_order(info.name, side, plan["volume"], plan["sl"], plan["tp"], MANUAL_MAGIC,
+                                             comment="chart")
+                label = f"Manual {what} at market"
+            else:
+                r = self.broker.pending_order(info.name, side, plan["kind"], plan["entry"], plan["volume"],
+                                              plan["sl"], plan["tp"], MANUAL_MAGIC, comment="chart")
+                label = f"Manual {what} {plan['kind']} at {plan['entry']}"
+            stops = f"SL {plan['sl'] if plan['sl'] is not None else 'none'} / TP {plan['tp'] if plan['tp'] is not None else 'none'}"
+            if not r.ok:
+                self._event("error", f"{label} failed: {r.message}")
+                raise ValueError(f"The broker rejected the order: {r.message}")
+            plan.update(ticket=r.ticket, price=r.price, message=r.message)
+            self._event("info", f"{label} placed (#{r.ticket}{f', filled {r.price}' if order_type == 'market' and r.price else ''}), {stops}")
+            self.notifier.send(f"🖐 <b>{esc(label)}</b> (#{r.ticket})\n{esc(stops)}"
+                               + (f"\nRisk ${plan['risk']:,.2f}" if plan["risk"] is not None else "\nNo stop loss"))
+            return plan
+
+    def cancel_manual_order(self, ticket: int) -> dict:
+        with self._lock:
+            o = next((o for o in self.broker.orders(magic=MANUAL_MAGIC) if o.ticket == ticket), None)
+            if not o:
+                raise ValueError("Pending order not found (already filled or cancelled?)")
+            r = self.broker.cancel_order(ticket)
+            if not r.ok:
+                raise ValueError(f"The broker could not cancel it: {r.message}")
+            self._event("info", f"Manual {o.side.value.upper()} {o.kind} {o.symbol} at {o.price} cancelled (#{ticket})")
+            return {"ok": True, "ticket": ticket}
 
     def resume(self) -> None:
         self.halted = False

@@ -214,7 +214,13 @@
         <label>Symbol <input name="symbol" value="EURUSD"></label>
         <label>Timeframe <select name="timeframe">
           <option>M1</option><option>M5</option><option selected>M15</option><option>M30</option><option>H1</option><option>H4</option><option>D1</option></select></label>
-        <label title="Candles to test. The strategy's warm-up history (e.g. about 21,000 M15 candles for amtbl) is loaded on top automatically">Bars to test <input name="bars" type="number" value="5000"></label>
+        <label title="Which history to test: the last N candles, a recent period, or your own dates (IST days)">Period <select name="period">
+          <option value="bars">Last N candles</option><option value="1m">Last 1 month</option><option value="3m">Last 3 months</option>
+          <option value="6m">Last 6 months</option><option value="1y">Last 1 year</option><option value="2y">Last 2 years</option>
+          <option value="ytd">This year</option><option value="custom">Custom dates</option></select></label>
+        <label class="bt-bars" title="Candles to test. The strategy's warm-up history (e.g. about 21,000 M15 candles for amtbl) is loaded on top automatically">Bars to test <input name="bars" type="number" value="5000"></label>
+        <label class="bt-date" title="First day of the test (00:00 IST). The strategy's warm-up candles are loaded from before it">From <input name="start" type="date"><span class="muted bt-dmy"></span></label>
+        <label class="bt-date" title="Last day of the test (until 23:59 IST). Empty = up to now">To <input name="end" type="date"><span class="muted bt-dmy"></span></label>
         <label>CSV file <input name="csv_file" placeholder="EURUSD_M15.csv"></label>
         <label>Stops in <select name="stop_mode" title="Set the SL, TP and trailing stop in pips, or in dollars (account currency) at the lot size">
           <option value="pips">Pips</option><option value="money">Dollars ($)</option><option value="atr">ATR</option></select></label>
@@ -885,6 +891,28 @@ $("#btSync").onclick = () => {
   $("#btMsg").textContent = "Copied the bot settings. Press Run backtest.";
 };
 
+// ---------------------------------------------------------------- backtest period (IST calendar days)
+const istToday = () => istDayKey(new Date());                          // YYYY-MM-DD
+const addMonths = (key, m) => { const d = new Date(key + "T00:00:00Z"); d.setUTCMonth(d.getUTCMonth() + m); return d.toISOString().slice(0, 10); };
+function syncPeriod() {
+  const p = btf.elements.period.value, today = istToday();
+  const preset = { "1m": -1, "3m": -3, "6m": -6, "1y": -12, "2y": -24 }[p];
+  if (preset) { btf.elements.start.value = addMonths(today, preset); btf.elements.end.value = today; }
+  if (p === "ytd") { btf.elements.start.value = today.slice(0, 4) + "-01-01"; btf.elements.end.value = today; }
+  if (p === "custom" && !btf.elements.start.value) { btf.elements.start.value = addMonths(today, -3); btf.elements.end.value = today; }
+  for (const l of btf.querySelectorAll(".bt-bars")) l.hidden = p !== "bars";
+  for (const l of btf.querySelectorAll(".bt-date")) {
+    l.hidden = p === "bars";
+    const inp = l.querySelector("input");
+    inp.readOnly = p !== "custom";
+    inp.max = today;
+    l.querySelector(".bt-dmy").textContent = inp.value ? " " + fmtDate(inp.value) : "";
+  }
+}
+btf.elements.period.addEventListener("change", syncPeriod);
+for (const k of ["start", "end"]) btf.elements[k].addEventListener("input", syncPeriod);
+syncPeriod();
+
 let btRun = 0;
 btf.onsubmit = async ev => {
   ev.preventDefault();
@@ -893,9 +921,18 @@ btf.onsubmit = async ev => {
   $("#btMsg").textContent = "Running…";
   try {
     const reqBody = cleanStops(formData(btf));
+    syncPeriod();                                                          // presets follow today's date
+    if (reqBody.period === "bars") { reqBody.start = null; reqBody.end = null; }
+    else {
+      reqBody.start = btf.elements.start.value || null; reqBody.end = btf.elements.end.value || null;
+      if (!reqBody.start) throw new Error("Choose the From date");
+      if (reqBody.end && reqBody.end < reqBody.start) throw new Error("The To date is before the From date");
+    }
+    delete reqBody.period;
     const r = await api("/api/backtest", { method: "POST", body: JSON.stringify(reqBody) });
     const ofBot = btBotId && bots.find(b => b.id === btBotId);
-    $("#btMsg").textContent = (ofBot ? `Bot "${ofBot.name}" · ` : "") + `${r.symbol} · ${r.bars} bars · ${r.period.join(" → ")} · spread ${r.spread_pips} pips (pip = ${r.pip})`;
+    $("#btMsg").textContent = (ofBot ? `Bot "${ofBot.name}" · ` : "") + `${r.symbol} · ${r.bars.toLocaleString("en-IN")} bars · ${r.period.map(t => fmtDateTime(t)).join(" → ")} IST · spread ${r.spread_pips} pips (pip = ${r.pip})`
+      + (r.warning ? ` · ⚠ ${r.warning}` : "");
     const st = r.stats, start = st.initial_balance ?? reqBody.initial_balance;
     const LABEL = { initial_balance: "starting balance", final_balance: "final balance", return_pct: "return",
                     max_drawdown_money: "max drawdown $", max_drawdown_pct: "max drawdown %", max_risk_per_trade_pct: "max risk per trade",

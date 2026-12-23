@@ -23,7 +23,7 @@ from app.config import get_settings
 from app.engine import TradingEngine
 from app.history import build_history
 from app.indicators import atr
-from app.models import TIMEFRAME_SECONDS, BotConfig, BotSettings, Side, drop_empty_required, resolve_stops
+from app.models import MANUAL_MAGIC, TIMEFRAME_SECONDS, BotConfig, BotSettings, Side, drop_empty_required, resolve_stops
 from app.news import News
 from app.orderflow import Binance, binance_pair, gold_pair
 from app.notifier import TelegramNotifier, esc
@@ -638,6 +638,57 @@ def closed_trade_chart(position_id: int, close_time: str | None = None, timefram
         "tick": None, "trail": trail, "sl_log": log_,
         "currency": broker.account_info().get("currency", ""),
     }
+
+
+# ---------- manual orders from the Chart page (the gateway allows these for admins only) ----------
+class ManualOrderRequest(BaseModel):
+    symbol: str = Field(min_length=1, max_length=32)
+    side: Side
+    type: str = Field("market", pattern="^(market|pending)$")
+    entry: float | None = Field(None, gt=0)
+    sl: float | None = Field(None, ge=0)
+    tp: float | None = Field(None, ge=0)
+    volume: float = Field(gt=0, le=100)
+    check_only: bool = False
+
+
+@app.get("/api/manual", dependencies=[api])
+def manual_state(symbol: str | None = None):
+    """Symbol details for the order panel (lot limits, $ per pip) plus this account's manual orders and positions."""
+    out = {"halted": engine.halted, "broker": broker.name, "magic": MANUAL_MAGIC,
+           "orders": [o.to_dict() for o in broker.orders(magic=MANUAL_MAGIC)],
+           "positions": [p.to_dict() for p in broker.positions(magic=MANUAL_MAGIC)]}
+    try:
+        out["account"] = {k: v for k, v in broker.account_info().items() if k in ("login", "server", "currency", "balance", "equity")}
+    except Exception:
+        out["account"] = None
+    if symbol:
+        try:
+            i = broker.symbol_info(symbol)
+            out["symbol"] = {"name": i.name, "digits": i.digits, "pip": i.pip, "point": i.point,
+                             "volume_min": i.volume_min, "volume_max": i.volume_max, "volume_step": i.volume_step,
+                             "stops_level_pips": round(i.stops_level_points * i.point / i.pip, 1),
+                             "pip_value_per_lot": i.pip_value_per_lot}
+        except Exception as e:
+            raise HTTPException(400, f"Symbol {symbol}: {e}")
+    return out
+
+
+@app.post("/api/manual/order", dependencies=[api])
+def manual_order(req: ManualOrderRequest):
+    try:
+        return engine.manual_order(req.symbol.strip(), req.side, req.type, req.entry, req.sl, req.tp, req.volume,
+                                   check_only=req.check_only)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/api/manual/orders/{ticket}", dependencies=[api])
+def manual_cancel(ticket: int):
+    try:
+        return engine.cancel_manual_order(ticket)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @app.post("/api/kill", dependencies=[api])
@@ -1315,6 +1366,9 @@ class BacktestRequest(BaseModel):
     symbol: str = "EURUSD"
     timeframe: str = "M15"
     bars: int = Field(5000, ge=100, le=100_000)
+    # optional test period, as IST calendar days (YYYY-MM-DD); empty = the last `bars` candles
+    start: str | None = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    end: str | None = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     csv_file: str | None = Field(None, description="File name inside DATA_DIR")
     sl_pips: float = 20
     tp_pips: float | None = 40
@@ -1361,9 +1415,31 @@ def backtest(req: BacktestRequest):
         if settings.data_dir not in path.parents or not path.exists():
             raise HTTPException(400, "csv_file must be an existing file inside DATA_DIR")
         df = load_csv(path)
+    elif req.start:
+        # a date range: the candles inside it are tested; the strategy's warm-up is loaded from before it
+        s0, e0 = _bt_window(req)
+        tf_s = TIMEFRAME_SECONDS[req.timeframe]
+        warm_span = pd.Timedelta(seconds=(strat.min_bars + 2) * tf_s * 1.5) + pd.Timedelta(days=5)   # weekends, holidays
+        try:
+            df = broker.get_bars_range(req.symbol, req.timeframe, s0 - warm_span, e0)
+        except Exception as e:
+            raise HTTPException(400, f"Could not load {req.symbol} {req.timeframe} history: {e}")
     else:
         # `bars` = candles to test; the strategy's warm-up (e.g. 220 days for a daily SMA 200) is loaded on top
         df = broker.get_bars(req.symbol, req.timeframe, req.bars + strat.min_bars + 2)
+    trade_from = None
+    if req.start:
+        s0, e0 = _bt_window(req)
+        if req.source == "csv":
+            df = df[df.index <= e0]
+        inside = df[df.index >= s0]
+        if inside.empty:
+            raise HTTPException(400, f"No {req.timeframe} candles between {_dmy(s0)} and {_dmy(e0)} IST in the history.")
+        if len(inside) > 300_000:
+            raise HTTPException(400, f"That period has {len(inside):,} {req.timeframe} candles; pick a shorter period or a larger timeframe.")
+        warm = df[df.index < s0].tail(strat.min_bars + 2)
+        df = pd.concat([warm, inside])
+        trade_from = inside.index[0]
     if len(df) < strat.min_bars + 2:
         raise HTTPException(400, f"Only {len(df)} candles of {info.name} {req.timeframe} history available; "
                                  f"{req.strategy} needs {strat.min_bars + 2} before its first signal. Raise MT5's "
@@ -1371,17 +1447,51 @@ def backtest(req: BacktestRequest):
                                  f"back in MT5 to download more.")
     spread = _bt_spread(req, info)
     cfg = _bt_config(req, info, spread)
+    cfg.trade_from = trade_from
     try:
         result = run_backtest(df, strat, cfg)
     except ValueError as e:  # e.g. bad trade_hours
         raise HTTPException(400, str(e))
-    result["bars"] = len(df)
-    result["period"] = [str(df.index[0]), str(df.index[-1])]
+    tested = df[df.index >= trade_from] if trade_from is not None else df
+    result["bars"] = len(tested)
+    result["period"] = [tested.index[0].isoformat(), tested.index[-1].isoformat()]
+    if trade_from is not None:
+        result["warmup_bars"] = len(df) - len(tested)
+        notes = []
+        s0 = _bt_window(req)[0]
+        if trade_from - s0 > pd.Timedelta(days=3):
+            notes.append(f"The {req.timeframe} history only starts on {_dmy(trade_from)}, after your From date.")
+        if result["warmup_bars"] < strat.min_bars + 2:
+            notes.append(f"Only {result['warmup_bars']} warm-up candles were available before {_dmy(trade_from)} "
+                         f"(the strategy wants {strat.min_bars + 2}), so its first signals may come late.")
+        if notes:
+            result["warning"] = " ".join(notes)
     result["symbol"] = info.name
     result["spread_pips"] = spread
     result["pip"] = info.pip
     result["digits"] = info.digits
     return result
+
+
+IST = "Asia/Kolkata"
+
+
+def _dmy(t) -> str:
+    return pd.Timestamp(t).tz_convert(IST).strftime("%d-%m-%Y")
+
+
+def _bt_window(req: BacktestRequest) -> tuple[pd.Timestamp, pd.Timestamp]:
+    """Start (00:00 IST of `start`) and end (23:59:59 IST of `end`, at most now) as UTC timestamps."""
+    try:
+        s0 = pd.Timestamp(req.start).tz_localize(IST).tz_convert("UTC")
+        e0 = (pd.Timestamp(req.end).tz_localize(IST) + pd.Timedelta(days=1) - pd.Timedelta(seconds=1)).tz_convert("UTC") \
+            if req.end else pd.Timestamp.now(tz="UTC")
+    except ValueError:
+        raise HTTPException(400, "Invalid date")
+    e0 = min(e0, pd.Timestamp.now(tz="UTC"))
+    if s0 >= e0:
+        raise HTTPException(400, "The start date must be before the end date (and not in the future)")
+    return s0, e0
 
 
 def _bt_spread(req: BacktestRequest, info) -> float:

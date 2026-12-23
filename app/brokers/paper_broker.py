@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 from app.brokers.base import Broker
-from app.models import TIMEFRAME_SECONDS, ClosedTrade, OrderResult, Position, Side, SymbolInfo, Tick
+from app.models import TIMEFRAME_SECONDS, ClosedTrade, OrderResult, PendingOrder, Position, Side, SymbolInfo, Tick
 
 _BASE_PRICE = {"EURUSD": 1.08, "GBPUSD": 1.27, "USDJPY": 150.0, "AUDUSD": 0.66,
                "USDCHF": 0.88, "USDCAD": 1.36, "XAUUSD": 2000.0}
@@ -26,6 +26,7 @@ class PaperBroker(Broker):
         self._last_price: dict[str, float] = {}
         self._positions: dict[int, Position] = {}
         self._closed: list[ClosedTrade] = []
+        self._orders: dict[int, PendingOrder] = {}
         self._next_ticket = 1
 
     def connect(self) -> None:
@@ -89,7 +90,19 @@ class PaperBroker(Broker):
             return Tick(bid, ask, datetime.now(timezone.utc))
 
     def _mark(self, symbol, bid, ask, info) -> None:
-        """Update floating P/L and trigger SL/TP for this symbol."""
+        """Fill pending orders that were reached, update floating P/L and trigger SL/TP for this symbol."""
+        for o in list(self._orders.values()):
+            if o.symbol != symbol:
+                continue
+            px = ask if o.side == Side.BUY else bid
+            hit = (px <= o.price if (o.side == Side.BUY) == (o.kind == "limit") else px >= o.price)
+            if hit:
+                del self._orders[o.ticket]
+                # a limit fills at its price (or better), a stop at the market once it is triggered
+                fill = min(px, o.price) if o.side == Side.BUY and o.kind == "limit" else \
+                    max(px, o.price) if o.kind == "limit" else px
+                self._positions[o.ticket] = Position(o.ticket, symbol, o.side, o.volume, fill, o.sl, o.tp, 0.0,
+                                                     o.magic, o.comment, datetime.now(timezone.utc))
         for p in list(self._positions.values()):
             if p.symbol != symbol:
                 continue
@@ -125,6 +138,28 @@ class PaperBroker(Broker):
             self._positions[ticket] = Position(ticket, symbol, side, volume, price, sl, tp, 0.0,
                                                magic, comment, datetime.now(timezone.utc))
             return OrderResult(True, ticket, price, "filled (paper)")
+
+    def pending_order(self, symbol, side, kind, price, volume, sl, tp, magic, comment="") -> OrderResult:
+        symbol = symbol.strip().upper()
+        with self._lock:
+            ticket = self._next_ticket
+            self._next_ticket += 1
+            self._orders[ticket] = PendingOrder(ticket, symbol, side, kind, volume, price, sl, tp, magic, comment,
+                                                datetime.now(timezone.utc))
+            return OrderResult(True, ticket, price, f"{kind} order placed (paper)")
+
+    def orders(self, symbol=None, magic=None) -> list[PendingOrder]:
+        with self._lock:
+            for sym in {o.symbol for o in self._orders.values()}:
+                self.get_tick(sym)                      # fills the ones that were reached
+            return [o for o in self._orders.values()
+                    if (symbol is None or o.symbol == symbol.strip().upper()) and (magic is None or o.magic == magic)]
+
+    def cancel_order(self, ticket) -> OrderResult:
+        with self._lock:
+            if self._orders.pop(int(ticket), None) is None:
+                return OrderResult(False, ticket, None, "pending order not found (filled or cancelled?)")
+            return OrderResult(True, ticket, None, "cancelled (paper)")
 
     def modify_sl_tp(self, position, sl, tp) -> OrderResult:
         with self._lock:

@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 import pandas as pd
 
 from app.brokers.base import Broker
-from app.models import TIMEFRAME_SECONDS, ClosedTrade, OrderResult, Position, Side, SymbolInfo, Tick
+from app.models import TIMEFRAME_SECONDS, ClosedTrade, OrderResult, PendingOrder, Position, Side, SymbolInfo, Tick
 
 try:
     import MetaTrader5 as mt5
@@ -320,6 +320,51 @@ class MT5Broker(Broker):
                 "type_time": mt5.ORDER_TIME_GTC, "type_filling": self._filling(s),
             }
             return self._result(mt5.order_send(req))
+
+    _PENDING_TYPES = None
+
+    @classmethod
+    def _pending_types(cls) -> dict:
+        if cls._PENDING_TYPES is None:
+            cls._PENDING_TYPES = {
+                (Side.BUY, "limit"): mt5.ORDER_TYPE_BUY_LIMIT, (Side.BUY, "stop"): mt5.ORDER_TYPE_BUY_STOP,
+                (Side.SELL, "limit"): mt5.ORDER_TYPE_SELL_LIMIT, (Side.SELL, "stop"): mt5.ORDER_TYPE_SELL_STOP}
+        return cls._PENDING_TYPES
+
+    def pending_order(self, symbol, side, kind, price, volume, sl, tp, magic, comment="") -> OrderResult:
+        with self._lock:
+            s = self._select(symbol)
+            req = {
+                "action": mt5.TRADE_ACTION_PENDING, "symbol": s.name, "volume": float(volume),
+                "type": self._pending_types()[(side, kind)], "price": round(price, s.digits),
+                "sl": round(sl, s.digits) if sl else 0.0,
+                "tp": round(tp, s.digits) if tp else 0.0,
+                "magic": int(magic), "comment": comment[:31],
+                "type_time": mt5.ORDER_TIME_GTC, "type_filling": mt5.ORDER_FILLING_RETURN,
+            }
+            r = mt5.order_send(req)
+            if r is not None and r.retcode == mt5.TRADE_RETCODE_INVALID_FILL:   # some brokers want FOK/IOC here too
+                req["type_filling"] = self._filling(s)
+                r = mt5.order_send(req)
+            return self._result(r)
+
+    def orders(self, symbol=None, magic=None) -> list[PendingOrder]:
+        with self._lock:
+            raw = mt5.orders_get(symbol=self._resolve(symbol)) if symbol else mt5.orders_get()
+        kinds = {v: k for k, v in self._pending_types().items()}
+        out = []
+        for o in raw or ():
+            if (magic is not None and o.magic != magic) or o.type not in kinds:
+                continue
+            side, kind = kinds[o.type]
+            out.append(PendingOrder(ticket=o.ticket, symbol=o.symbol, side=side, kind=kind,
+                                    volume=o.volume_current, price=o.price_open, sl=o.sl or None, tp=o.tp or None,
+                                    magic=o.magic, comment=o.comment, time=self._dt(o.time_setup)))
+        return out
+
+    def cancel_order(self, ticket) -> OrderResult:
+        with self._lock:
+            return self._result(mt5.order_send({"action": mt5.TRADE_ACTION_REMOVE, "order": int(ticket)}))
 
     def modify_sl_tp(self, position, sl, tp) -> OrderResult:
         with self._lock:
