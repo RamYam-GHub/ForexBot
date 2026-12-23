@@ -493,7 +493,7 @@ function renderCards() {
 
 // ---------------------------------------------------------------- automatic bot name
 // "XAUUSD M15 Donchian Breakout": follows Symbol / Timeframe / Strategy until you type your own name.
-const ACRONYMS = { bb: "Bollinger", vwap: "VWAP",  sma: "SMA", rsi: "RSI", ema: "EMA", adx: "ADX", fib: "Fib", macd: "MACD", orb: "ORB", atr: "ATR" };
+const ACRONYMS = { bb: "Bollinger", vwap: "VWAP",  sma: "SMA", rsi: "RSI", ema: "EMA", adx: "ADX", fib: "Fib", macd: "MACD", orb: "ORB", atr: "ATR", piptrix: "PIPTrix" };
 const prettyStrategy = n => String(n || "").split("_").map(w => ACRONYMS[w] || (w[0] || "").toUpperCase() + w.slice(1)).join(" ");
 let nameAuto = true;
 function autoName(sym = bf.elements.symbol.value, tf = bf.elements.timeframe.value, st = bf.elements.strategy.value) {

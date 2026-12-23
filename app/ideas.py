@@ -186,6 +186,17 @@ BY_STRATEGY = {
          "why": "Skipping wide-range days removed the best breakouts: gold M5 PF 1.25 → 0.98 with the filter at 2×.",
          "source": "backtest", "refs": ["own"], "change": {"params": {"max_range_mult": 0}}},
     ],
+    "piptrix": [
+        {"id": "pip_gold_m30", "title": "Gold: run PIPTrix on M30",
+         "why": "Its best gold result: PF 1.76 on 59 trades over 8.7 years with break-even at +1R (M15 defaults lost, PF 0.70).",
+         "source": "backtest", "refs": ["own"], "change": {"timeframe": "M30", "params": {}}},
+        {"id": "pip_touch", "title": "Enter on the first touch of the gap (confirm = touch)",
+         "why": "On gold M15 and H1 the 'close in the trade's direction' rule skipped good entries: PF 0.70 → 1.09 (M15), 0.64 → 1.32 (H1).",
+         "source": "backtest", "refs": ["own"], "change": {"params": {"confirm": "touch"}}},
+        {"id": "pip_rr3", "title": "Take profit at 3R instead of the next liquidity",
+         "why": "For EURUSD and BTCUSD on M5 / M15 a fixed 3R target did better: EURUSD M15 PF 1.26 → 1.93, BTCUSD M15 PF 1.50 with break-even.",
+         "source": "backtest", "refs": ["own"], "change": {"params": {"tp_mode": "rr", "rr": 3.0}}},
+    ],
     "grid": [
         {"id": "grid_gold_h4", "title": "Gold H4 without the ADX filter",
          "why": "The only profitable grid in our backtests: PF 1.20 on 2,008 trades since 2007 with 3 positions; every "

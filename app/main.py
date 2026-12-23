@@ -955,7 +955,12 @@ def market_strategy(symbol: str, strategy: str, timeframe: str = "M15", bars: in
         state = strat.explain_state(df, info.pip)
     except Exception:
         state = []
-    return {"strategy": strategy, "params": strat.params, "timeframe": timeframe, "t": times,
+    try:
+        pmap = strat.chart_map(df, info.pip)
+    except Exception as e:
+        logging.getLogger("api").info("chart map %s: %s", strategy, e)
+        pmap = None
+    return {"strategy": strategy, "params": strat.params, "timeframe": timeframe, "t": times, "map": pmap,
             "overlays": {k: [num(x) for x in v.iloc[-m:]] for k, v in ind.get("overlays", {}).items()},
             "panels": {k: {**{kk: vv for kk, vv in v.items() if kk != "values"}, "values": [num(x) for x in v["values"].iloc[-m:]]}
                        for k, v in ind.get("panels", {}).items()},

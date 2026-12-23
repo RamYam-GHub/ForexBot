@@ -73,6 +73,11 @@ class Strategy(ABC):
          "panels": {label: {"values": series, "levels": [..], "range": [lo, hi]}}}"""
         return {"overlays": {}, "panels": {}}
 
+    def chart_map(self, df: pd.DataFrame, pip: float) -> dict | None:
+        """Optional price map for the Chart page: {"zones": [{lo, hi, label, color}], "levels": [{price, label,
+        color}], "paths": [{label, color, pts: [[candles ahead, price], ...]}], "bars": candles ahead, "note"}."""
+        return None
+
     def explain_state(self, df: pd.DataFrame, pip: float) -> list[str]:
         """Plain-English description of where the indicators are now and what the next signal needs."""
         return []

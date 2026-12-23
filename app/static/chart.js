@@ -119,8 +119,10 @@
         ...Object.keys(SD.overlays).map((k, j) => el("span", {}, el("i", { style: "background:" + OV_COLS[j % OV_COLS.length] }), k)),
         el("span", {}, `${vis.length} signals in view (${nb} buy, ${vis.length - nb} sell)`),
         SD.sets_own_stops ? el("span", {}, "dashed lines = the signal's SL (red) and TP (green)") : "",
+        SD.map ? el("span", {}, "right of the last candle: price map and two hypothetical paths") : "",
         el("a", { href: `/strategies?s=${encodeURIComponent(SD.strategy)}` }, "Strategy details →")),
       el("ul", {}, ...(SD.state || []).map(t => el("li", {}, t)),
+        SD.map?.note ? el("li", {}, SD.map.note) : "",
         el("li", {}, "A signal is decided on the close of the marked candle; a bot would enter at the next candle's open.")));
   }
   $("#symForm").onsubmit = e => {
@@ -847,14 +849,16 @@
     const PW = on.prof ? Math.round(Math.min(150, Math.max(90, W * 0.12))) : 0;
     const BW = on.book ? Math.round(Math.min(140, Math.max(90, W * 0.11))) : 0;
     const DW = on.delta ? Math.round(Math.min(140, Math.max(90, W * 0.11))) : 0;
-    const x1 = Math.max(100, W - AX - PW - BW - DW);
+    const PJ = SD?.map?.paths?.length ? Math.round(Math.min(230, Math.max(130, W * 0.15))) : 0;   // strategy projection area
+    const x1 = Math.max(100, W - AX - PW - BW - DW - PJ);
     const ind = indPanels(), k = ind.length + (cvdOn() ? 1 : 0);   // strategy indicator panels (score, ADX, RSI ...) + CVD
     const mainB = H - TIME_H - VOL_H - GAP - panelsH();
     let top = mainB + GAP;
     const panels = (cvdOn() ? [...ind, CVD_PANEL] : ind).map(name => {
       const h = name === CVD_PANEL ? CVD_H : IND_H, P = { name, top, bot: top + h }; top += h + GAP; return P; });
     const volT = mainB + GAP + panelsH();
-    return { W, H, PW, BW, DW, x1, axX: x1, profX: x1 + AX, bookX: x1 + AX + PW, deltaX: x1 + AX + PW + BW, mainT: TOP, mainB, panels, volT, volB: volT + VOL_H };
+    const axX = x1 + PJ;
+    return { W, H, PW, BW, DW, PJ, x1, axX, profX: axX + AX, bookX: axX + AX + PW, deltaX: axX + AX + PW + BW, mainT: TOP, mainB, panels, volT, volB: volT + VOL_H };
   }
   function clampView() {
     const n = len();
@@ -888,6 +892,7 @@
     let lo = Infinity, hi = -Infinity;
     for (let i = view.s; i < view.s + view.n; i++) { if (B.l[i] < lo) lo = B.l[i]; if (B.h[i] > hi) hi = B.h[i]; }
     if (pinned && D) { lo = Math.min(lo, D.bid); hi = Math.max(hi, D.ask); }
+    if (pinned && SD?.map) SD.map.paths.forEach(P => P.pts.forEach(([, v]) => { lo = Math.min(lo, v); hi = Math.max(hi, v); }));
     if (!(hi > lo)) { hi = lo + (D?.pip || 1); }
     const padP = (hi - lo) * 0.06;
     lo -= padP; hi += padP;
@@ -1457,6 +1462,7 @@
       newsHits.push({ x0: x - Math.max(w / 2, 6), x1: x + Math.max(w / 2, 6), y0: y0 - 2, y1: y0 + 17, line: x, ...gp });
     });
 
+    paintMap(ctx, g, S, X);                                      // strategy price map + projected paths
     // live price
     if (D) {
       clipMain();
@@ -1589,7 +1595,7 @@
     }
 
     // hover on the volume profile / delta columns: that row's numbers
-    if (mouse && !drag && mouse.y > g.mainT && mouse.y < g.mainB && mouse.x >= g.x1 + AX) {
+    if (mouse && !drag && mouse.y > g.mainT && mouse.y < g.mainB && mouse.x >= g.axX + AX) {
       const px = S.p(mouse.y), rowOf = P => { const k = Math.floor((px - P.lo) / P.step); return k >= 0 && k < P.rows ? k : null; };
       const pc = (x, t) => t > 0 ? (x / t * 100).toFixed(1) + "%" : "–";
       let rows = null, P = null, k = null, x0 = 0, w = 0;
@@ -1900,6 +1906,62 @@
   const endNav = () => { navDrag = null; };
   nav.addEventListener("pointerup", endNav);
   nav.addEventListener("pointercancel", endNav);
+
+  // ------------------------------------------------------------------ strategy price map (e.g. PIPTrix)
+  // Zones and liquidity levels from the last candles to the price axis; the two conditional paths start at the last
+  // candle and run across the projection area (only while the latest candle is on screen).
+  function paintMap(ctx, g, S, X) {
+    const M = SD?.map;
+    if (!M || !B || !len()) return;
+    const last = len() - 1, lastVis = last < view.s + view.n && last >= view.s;
+    const xs = lastVis ? X(last) : g.x1, x0 = Math.max(0, X(Math.max(view.s, len() - 40))), xe = g.axX - 2;
+    const font = "11px " + getComputedStyle(document.body).fontFamily;
+    ctx.save(); ctx.beginPath(); ctx.rect(0, g.mainT, g.axX, g.mainB - g.mainT); ctx.clip();
+    if (g.PJ) {                                                  // projection area: shaded, with a caption
+      ctx.fillStyle = "#f6f8fa"; ctx.fillRect(g.x1, g.mainT, g.PJ, g.mainB - g.mainT);
+      ctx.strokeStyle = C.line; ctx.setLineDash([3, 3]); line(ctx, g.x1 + .5, g.mainT, g.x1 + .5, g.mainB); ctx.setLineDash([]);
+      ctx.fillStyle = C.axis; ctx.font = "600 " + font; ctx.textAlign = "center"; ctx.textBaseline = "top";
+      ctx.fillText("Projection (hypothetical)", g.x1 + g.PJ / 2, g.mainT + 3);
+    }
+    const hex = (c, a) => c + Math.round(a * 255).toString(16).padStart(2, "0");
+    const labels = [];                                           // [y, text, color]: spaced apart below
+    M.zones.forEach(z => {
+      const y0 = S.y(z.hi), y1 = S.y(z.lo);
+      ctx.fillStyle = hex(z.color, .14); ctx.fillRect(x0, y0, xe - x0, Math.max(2, y1 - y0));
+      ctx.strokeStyle = hex(z.color, .45); ctx.strokeRect(x0 + .5, y0 + .5, xe - x0 - 1, Math.max(2, y1 - y0) - 1);
+      labels.push([(y0 + y1) / 2, `${z.label} ${fmt(z.lo)}–${fmt(z.hi)}`, z.color]);
+    });
+    M.levels.forEach(v => {
+      const y = Math.round(S.y(v.price)) + .5;
+      ctx.strokeStyle = v.color; ctx.globalAlpha = .8; ctx.setLineDash([5, 4]); line(ctx, x0, y, xe, y); ctx.setLineDash([]); ctx.globalAlpha = 1;
+      labels.push([y, `${fmt(v.price)} · ${v.label}`, v.color]);
+    });
+    labels.sort((a, b) => a[0] - b[0]);
+    let prev = -Infinity;
+    ctx.font = "600 " + font; ctx.textAlign = "right"; ctx.textBaseline = "middle";
+    labels.forEach(([y, t, col]) => {
+      const yy = Math.max(y, prev + 14); prev = yy;
+      const w = ctx.measureText(t).width + 8;
+      ctx.fillStyle = "rgba(255,255,255,.85)"; ctx.fillRect(xe - 2 - w, yy - 7, w, 14);
+      if (Math.abs(yy - y) > 2) { ctx.strokeStyle = hex(col, .5); line(ctx, xe - 2 - w, yy, xe - 2 - w - 8, y); }
+      ctx.fillStyle = col; ctx.fillText(t, xe - 6, yy);
+    });
+    if (lastVis) {
+      const span = Math.max(30, xe - 12 - xs);
+      M.paths.forEach(P => {
+        ctx.strokeStyle = P.color; ctx.lineWidth = 2.2; ctx.setLineDash([7, 5]); ctx.beginPath();
+        P.pts.forEach(([k, v], j) => { const x = xs + k / M.bars * span, y = S.y(v); j ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+        ctx.stroke(); ctx.setLineDash([]); ctx.lineWidth = 1;
+        const [k, v] = P.pts[P.pts.length - 1];
+        diamond(ctx, xs + k / M.bars * span, S.y(v), 4, P.color);
+      });
+      const y = S.y(B.c[last]);
+      ctx.fillStyle = "#d4a017"; ctx.beginPath(); ctx.arc(xs, y, 5, 0, 7); ctx.fill(); ctx.strokeStyle = "#fff"; ctx.stroke();
+      ctx.font = "600 " + font; ctx.textAlign = "left"; ctx.textBaseline = "top";   // path legend
+      M.paths.forEach((P, j) => { ctx.fillStyle = P.color; ctx.fillText("- - " + P.label, g.x1 + 6, g.mainT + 20 + j * 15); });
+    }
+    ctx.restore(); ctx.font = font;
+  }
 
   // ------------------------------------------------------------------ manual order panel (admins)
   // Entry / SL / TP are typed, picked on the chart (⌖ then click) or set by dragging their lines. The order goes to the
