@@ -301,7 +301,7 @@ class PipTrix(Strategy):
                       "label": "Bullish FVG candidate" if bfvg else "Demand (swing low)"})
         lows_below = sorted((v for _, v in r["lows"] if v < demand[0]), reverse=True)
         internal = lows_below[0] if lows_below else demand[0] - 1.0 * a
-        ssl = lows_below[-1] if len(lows_below) > 1 else min(l[look:].min(), internal - 0.8 * a)
+        ssl = lows_below[1] if len(lows_below) > 1 else internal - 1.0 * a   # the next sell-side pool beyond it
         if ssl >= internal:
             ssl = internal - 0.8 * a
         highs_above = sorted(v for _, v in r["highs"] if v > second[1])

@@ -1463,6 +1463,7 @@
     });
 
     paintMap(ctx, g, S, X);                                      // strategy price map + projected paths
+    if (SD?.map || !$("#pmCard").hidden) paintPM();
     // live price
     if (D) {
       clipMain();
@@ -1962,6 +1963,107 @@
     }
     ctx.restore(); ctx.font = font;
   }
+
+  // ------------------------------------------------------------------ institutional price map card (dark schematic)
+  // Recent closes as a white line up to a gold dot (now), then the two conditional paths; zones as labelled bands and
+  // liquidity levels as dashed lines across the whole card. Hover shows the price under the pointer.
+  const pmc = $("#pm");
+  let pmMouse = null;
+  function paintPM() {
+    const M = SD?.map, card = $("#pmCard");
+    if (!M || !B || !len()) { card.hidden = true; return; }
+    card.hidden = false;
+    const ctx = fit(pmc), W = pmc.clientWidth, H = pmc.clientHeight;
+    const font = f => `${f} ${getComputedStyle(document.body).fontFamily}`;
+    ctx.fillStyle = "#2a2b30"; ctx.fillRect(0, 0, W, H);
+    const N = Math.min(40, len()), c0 = len() - N, closes = B.c.slice(c0);
+    const PL = 26, PR = 26, PT = 46, PB = 26;
+    const xNow = PL + (W - PL - PR) * 0.46, xEnd = W - PR - 150;
+    // schematic (not to scale) price axis: the key prices keep their order, but each gap gets at least a readable
+    // share of the height, so a far-away level doesn't squash the rest
+    const keys = [Math.min(...closes), Math.max(...closes)];
+    M.zones.forEach(z => keys.push(z.lo, z.hi));
+    M.levels.forEach(v => keys.push(v.price));
+    M.paths.forEach(P => P.pts.forEach(([, v]) => keys.push(v)));
+    const A = [...new Set(keys.map(v => +v))].sort((a, b) => a - b);
+    const T = (A[A.length - 1] - A[0]) || 1, inZone = (a, b) => M.zones.some(z => a >= z.lo - 1e-12 && b <= z.hi + 1e-12);
+    const wts = A.slice(1).map((v, i) => { const f = (v - A[i]) / T; return inZone(A[i], v) ? Math.max(f, .05) : Math.max(f, .065); });
+    const tw = wts.reduce((a, b) => a + b, 0), cum = [0];
+    wts.forEach(w => cum.push(cum[cum.length - 1] + w / tw));
+    const lo = A[0], hi = A[A.length - 1];
+    const Y = p => {                                             // piecewise-linear between the key prices
+      let f;
+      if (p <= A[0]) f = (p - A[0]) / T;
+      else if (p >= A[A.length - 1]) f = 1 + (p - A[A.length - 1]) / T;
+      else { let i = 0; while (A[i + 1] < p) i++; f = cum[i] + (p - A[i]) / ((A[i + 1] - A[i]) || 1) * (cum[i + 1] - cum[i]); }
+      return PT + (1 - f) * (H - PT - PB);
+    };
+    const Pof = y => {                                           // inverse, for the hover readout
+      const f = 1 - (y - PT) / (H - PT - PB);
+      if (f <= 0) return A[0] + f * T;
+      if (f >= 1) return A[A.length - 1] + (f - 1) * T;
+      let i = 0; while (cum[i + 1] < f) i++;
+      return A[i] + (f - cum[i]) / ((cum[i + 1] - cum[i]) || 1) * (A[i + 1] - A[i]);
+    };
+    const hex = (col, a) => col + Math.round(a * 255).toString(16).padStart(2, "0");
+    const zoneCol = { "#cf222e": "#e5534b", "#bf8700": "#d4a72c", "#1a7f37": "#3fb950" };
+    // zones: full-width bands, range right-aligned inside, name (upper case for the top one) above or below
+    const zs = [...M.zones].sort((a, b) => b.hi - a.hi), RT = [];   // RT: right-hand texts [y, text, colour, font]
+    zs.forEach((z, j) => {
+      const col = zoneCol[z.color] || z.color, y0 = Y(z.hi), y1 = Y(z.lo), h = Math.max(22, y1 - y0), yc = (y0 + y1) / 2;
+      ctx.fillStyle = hex(col, .22); ctx.beginPath(); ctx.roundRect(PL - 8, yc - h / 2, W - PL - PR + 16, h, 6); ctx.fill();
+      RT.push([yc, `${fmt(z.lo)}–${fmt(z.hi)}`, col, "700 17px"]);
+      if (j === 0) { ctx.fillStyle = col; ctx.font = font("700 13px"); ctx.textAlign = "left"; ctx.textBaseline = "bottom";
+        ctx.fillText(z.label.toUpperCase(), PL, yc - h / 2 - 6); }
+      else RT.push([yc + 15, z.label, col, "600 12px"]);
+    });
+    // liquidity levels: dashed lines with "price · name"
+    M.levels.forEach(v => {
+      const ref = /Reference/.test(v.label), col = ref ? "#d4a72c" : v.color === "#cf222e" ? "#e5534b" : v.color === "#1a7f37" ? "#3fb950" : "#c9cbd1";
+      const y = Math.round(Y(v.price)) + .5;
+      ctx.strokeStyle = hex(col, ref ? .9 : .65); ctx.lineWidth = 1.4; ctx.setLineDash([6, 5]);
+      ctx.beginPath(); ctx.moveTo(PL, y); ctx.lineTo(W - PR, y); ctx.stroke(); ctx.setLineDash([]); ctx.lineWidth = 1;
+      RT.push([y - 10, ref ? `-${fmt(v.price)}-` : `${fmt(v.price)} · ${v.label.replace(" (sell-side liquidity)", "").replace(" (buy-side liquidity)", "")}`,
+        col, "700 14px"]);
+    });
+    RT.sort((a, b) => a[0] - b[0]);
+    let prevY = -Infinity;
+    ctx.textAlign = "right"; ctx.textBaseline = "middle";
+    RT.forEach(([y, t, col, f]) => { const yy = Math.max(y, prevY + 17); prevY = yy;
+      ctx.font = font(f); const w = ctx.measureText(t).width + 10;
+      ctx.fillStyle = "rgba(42,43,48,.82)"; ctx.fillRect(W - PR - 2 - w, yy - 9, w, 18);
+      ctx.fillStyle = col; ctx.fillText(t, W - PR - 6, yy); });
+    // recent price: white line up to now
+    ctx.strokeStyle = "#f5f5f5"; ctx.lineWidth = 3; ctx.lineJoin = "round"; ctx.beginPath();
+    closes.forEach((v, k) => { const x = PL + k / (N - 1) * (xNow - PL); k ? ctx.lineTo(x, Y(v)) : ctx.moveTo(x, Y(v)); });
+    ctx.stroke(); ctx.lineWidth = 1;
+    // conditional paths
+    M.paths.forEach(P => {
+      const col = P.color === "#1a7f37" ? "#56d364" : "#f47067";
+      ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.setLineDash([9, 7]); ctx.beginPath();
+      P.pts.forEach(([k, v], j) => { const x = xNow + k / M.bars * (xEnd - xNow); j ? ctx.lineTo(x, Y(v)) : ctx.moveTo(x, Y(v)); });
+      ctx.stroke(); ctx.setLineDash([]); ctx.lineWidth = 1;
+    });
+    const yNow = Y(closes[N - 1]);
+    ctx.fillStyle = "#d4a017"; ctx.beginPath(); ctx.arc(xNow, yNow, 7, 0, 7); ctx.fill();
+    ctx.strokeStyle = "#2a2b30"; ctx.lineWidth = 2; ctx.stroke(); ctx.lineWidth = 1;
+    // hover: price under the pointer
+    if (pmMouse && pmMouse.y > PT - 10 && pmMouse.y < H - PB + 10) {
+      const p = Pof(pmMouse.y);
+      ctx.strokeStyle = "rgba(255,255,255,.35)"; ctx.setLineDash([3, 4]); ctx.beginPath(); ctx.moveTo(0, pmMouse.y); ctx.lineTo(W, pmMouse.y); ctx.stroke(); ctx.setLineDash([]);
+      ctx.font = font("600 12px");
+      const t = fmt(p), w = ctx.measureText(t).width + 14;
+      ctx.fillStyle = "#f0f0f0"; ctx.fillRect(4, pmMouse.y - 10, Math.max(w, 70), 20);
+      ctx.fillStyle = "#1c1d21"; ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.fillText(t, 10, pmMouse.y);
+    }
+    $("#pmSub").textContent = `· ${sym} ${tf} · bias ${M.bias > 0 ? "bullish" : M.bias < 0 ? "bearish" : "neutral"}`;
+    $("#pmLeg").replaceChildren(...M.paths.map(P => el("span", { style: `margin-right:22px;color:${P.color === "#1a7f37" ? "#56d364" : "#f47067"}` },
+      el("i", { style: `border-color:${P.color === "#1a7f37" ? "#56d364" : "#f47067"}` }), P.label)));
+    $("#pmNote").textContent = "Schematic (not to scale) based on the latest swings and fair value gaps. Dashed paths represent hypothetical future scenarios, not predictions.";
+  }
+  pmc.addEventListener("pointermove", ev => { pmMouse = { x: ev.offsetX, y: ev.offsetY }; paintPM(); });
+  pmc.addEventListener("pointerleave", () => { pmMouse = null; paintPM(); });
+  new ResizeObserver(() => { if (SD?.map) paintPM(); }).observe(pmc);
 
   // ------------------------------------------------------------------ manual order panel (admins)
   // Entry / SL / TP are typed, picked on the chart (⌖ then click) or set by dragging their lines. The order goes to the
