@@ -249,16 +249,20 @@ def _run_multi(df: pd.DataFrame, orders: pd.DataFrame, exits, cfg: BacktestConfi
     o, h, l, c = (df[k].to_numpy() for k in ("open", "high", "low", "close"))
     times = df.index
     sig_a, sl_a, tp_a = orders["signal"].to_numpy(), orders["sl"].to_numpy(), orders["tp"].to_numpy()
+    # optional (martingale baskets): per-signal lot multiplier and basket level (level k needs k open same-side trades)
+    lm_a = orders["lot_mult"].to_numpy(dtype=float) if "lot_mult" in orders else None
+    lv_a = orders["level"].to_numpy() if "level" in orders else None
     spread, pip = cfg.spread_pips * cfg.pip, cfg.pip
     balance = float(cfg.initial_balance or 0.0)
     sized = bool(cfg.risk_percent)
     trades, open_, skipped = [], [], 0
     maxn = max(1, int(cfg.max_positions or 1))
 
-    def lots_for(risk_price):
+    def lots_for(risk_price, mult=1.0):
         if not sized or risk_price <= 0 or cfg.pip_value_per_lot <= 0:
-            return cfg.lots
-        v = balance * cfg.risk_percent / 100 / (risk_price / pip * cfg.pip_value_per_lot)
+            v = cfg.lots * mult
+        else:
+            v = balance * cfg.risk_percent / 100 / (risk_price / pip * cfg.pip_value_per_lot) * mult
         v = np.floor(v / cfg.volume_step + 1e-9) * cfg.volume_step
         return round(float(max(cfg.volume_min, min(cfg.volume_max, v))), 8)
 
@@ -308,12 +312,16 @@ def _run_multi(df: pd.DataFrame, orders: pd.DataFrame, exits, cfg: BacktestConfi
             sl_px, tp_px = sl_a[i - 1], tp_a[i - 1]
             bad = (sl_px >= exit_now if s == 1 else sl_px <= exit_now) or \
                   ((not np.isnan(tp_px)) and (tp_px <= exit_now if s == 1 else tp_px >= exit_now))
-            if len(open_) >= maxn or bad:
+            out_of_sync = lv_a is not None and int(lv_a[i - 1]) >= 0 and \
+                int(lv_a[i - 1]) != sum(1 for p_ in open_ if p_["side"] == side)
+            if len(open_) >= maxn or bad or out_of_sync:
                 skipped += 1
             else:
                 risk = abs(entry - sl_px)
+                mult = float(lm_a[i - 1]) if lm_a is not None and np.isfinite(lm_a[i - 1]) else 1.0
                 open_.append({"side": side, "entry": entry, "time": times[i], "i0": i, "sl": sl_px, "risk": risk,
-                              "tp": None if np.isnan(tp_px) else tp_px, "lots": lots_for(risk), "n": len(open_) + 1})
+                              "tp": None if np.isnan(tp_px) else tp_px, "lots": lots_for(risk, mult),
+                              "n": len(open_) + 1})
         # 2) SL / TP inside this bar, then the time stop at its close
         for pos in list(open_):
             if pos["side"] == Side.BUY:

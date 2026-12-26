@@ -207,6 +207,17 @@ BY_STRATEGY = {
                 "with 1 position to 0.99 with 5.",
          "source": "backtest", "refs": ["own"], "change": {"bot": {"max_positions": 1}}},
     ],
+    "martingale": [
+        {"id": "mg_mult15", "title": "Don't double: multiplier 1.5",
+         "why": "On BTCUSD M15 doubling lowered the profit factor (1.16 → 1.07) and raised the worst basket from −$89 to −$148.",
+         "source": "backtest", "refs": ["own"], "change": {"params": {"multiplier": 1.5}}},
+        {"id": "mg_btc_m15", "title": "BTCUSD: run it on M15",
+         "why": "The only timeframe where the defaults made money on BTCUSD (PF 1.16 on 1,613 baskets); M30 lost on every setting.",
+         "source": "backtest", "refs": ["own"], "change": {"timeframe": "M15"}},
+        {"id": "mg_lvl3", "title": "Fewer levels: 3",
+         "why": "A smaller worst case: on BTCUSD H4 three levels cut the worst basket to −$90 and did best there (PF 1.17).",
+         "source": "backtest", "refs": ["own"], "change": {"params": {"max_levels": 3}}},
+    ],
     "atr_breakout": [
         {"id": "atrb_h4", "title": "Move to H4",
          "why": "Profitable on all three symbols in our backtests: gold PF 1.52, EURUSD 1.40, BTCUSD 1.88. Below M30 it lost.",

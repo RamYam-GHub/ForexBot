@@ -151,6 +151,10 @@ def _entry_fix(strategy):
     if strategy == "grid":
         return ("The range broke: the grid's stop beyond the range was hit. Grids only worked on gold H4 in our "
                 "backtests; keep Max positions low so a breakout costs fewer stops at once.")
+    if strategy == "martingale":
+        return ("The basket reached its hard stop: price kept moving against every level. Use fewer levels "
+                "(max_levels 3), a lower multiplier, a wider step (step_atr 2) or keep the ADX trend guard on, and "
+                "size Lots so the worst basket is a small part of the balance.")
     if strategy == "orb":
         return ("A failed breakout: price closed back inside the opening range. Try the 08:00 UTC open with a 30-minute "
                 "range (gold) or 07:00 with 15 minutes (EURUSD), and keep fail_exit = opposite so failures are cut early.")

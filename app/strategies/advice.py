@@ -882,4 +882,49 @@ ADVICE = {
             },
         },
     },
+    "martingale": {
+        "source": ("No tested tips for this symbol yet: the backtests so far were on BTCUSD only. Backtest your symbol and "
+                   "timeframe before running it, and check the worst basket loss, not the win rate."),
+        "tf": {},
+        "improvements": [
+            "Keep the multiplier at 1.5: doubling (2.0) raised the worst BTCUSD M15 basket from −$89 to −$148 and "
+            "lowered the profit factor (1.16 → 1.07).",
+            "Keep the 200 EMA trend filter: without it BTCUSD M15 turned from PF 1.16 into a loss (PF 0.95) with 3.6× as "
+            "many baskets.",
+            "Size Lots for the worst basket and the drawdown, not the 90 % win rate: at 0.01 lot BTCUSD M15 still had a "
+            "$241 drawdown, more than a $200 account.",
+        ],
+        "by_symbol": {
+            "BTCUSD": {
+                "source": ("From backtests on Vantage MT5 history run on 27 Dec 2026: BTCUSD, spread $17, 0.01 lot for the "
+                           "first trade, Max positions 8, the strategy's own basket stop and basket exit. Tested the "
+                           "defaults (multiplier 1.5, 5 levels, step 1 × ATR, exit 0.3 step beyond the average, ADX guard 30) "
+                           "and variations: multiplier 2 and 1, 3 levels, step 2 × ATR, no trend filter, exit 0.5 step, no "
+                           "ADX guard. History: M15 ≈ 2.9 years, M30 ≈ 6 years, H1–H4 ≈ 9 years. Profit factor and win rate "
+                           "are per basket. Ratings: Good = PF ≥ 1.25 · OK = 1.1–1.25 · Weak = about break-even · Avoid = "
+                           "lost money. Past results do not guarantee future ones."),
+                "tf": {
+                    "M15": {"rating": "ok", "params": {}, "close_on_opposite": False,
+                            "summary": "The defaults made a small profit: PF 1.16 on 1,613 baskets over 2.9 years.",
+                            "details": ["94 % of baskets won; +$451 at 0.01 lot, worst basket −$89, worst drawdown −$241.",
+                                        "Doubling (multiplier 2): PF 1.07, worst basket −$148. Without the trend filter it lost (PF 0.95)."],
+                            "evidence": "PF 0.86–1.16 across the variations."},
+                    "M30": {"rating": "avoid", "params": {}, "close_on_opposite": False,
+                            "summary": "Lost on every setting over 6 years.",
+                            "details": ["Defaults PF 0.99 (−$25, drawdown −$813); a 2 × ATR step lost $1,382."],
+                            "evidence": "PF 0.76–0.99."},
+                    "H1": {"rating": "weak", "params": {"adx_max": 0}, "close_on_opposite": False,
+                           "summary": "The defaults lost; only without the ADX guard did it make a profit (PF 1.12).",
+                           "details": ["No ADX guard: PF 1.12 on 1,225 baskets over 9 years, worst basket −$192, drawdown −$517.",
+                                       "Defaults PF 0.88 (−$344)."],
+                           "evidence": "PF 0.77–1.12."},
+                    "H4": {"rating": "weak", "params": {"max_levels": 3}, "close_on_opposite": False,
+                           "summary": "About break-even; 3 levels did best (PF 1.17 on 256 baskets).",
+                           "details": ["3 levels: +$174 over 9 years, worst basket −$90, drawdown −$204.",
+                                       "Defaults PF 0.92; doubling PF 0.88 with a −$471 worst basket."],
+                           "evidence": "PF 0.88–1.17 on 214–845 baskets."},
+                },
+            },
+        },
+    },
 }

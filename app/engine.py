@@ -287,7 +287,8 @@ class TradingEngine:
         side = Side.BUY if signal > 0 else Side.SELL
         extra = ""
         if levels is not None:
-            extra = f" (strategy levels: SL {levels['sl']:.{info.digits}f}, TP {levels['tp']:.{info.digits}f})"
+            tp_ = f"{levels['tp']:.{info.digits}f}" if pd.notna(levels.get("tp")) else "basket exit"
+            extra = f" (strategy levels: SL {levels['sl']:.{info.digits}f}, TP {tp_})"
         self._event("info", f"Signal {side.value.upper()} on {bot.symbol} {bot.timeframe} "
                             f"{'forming ' if forming else ''}bar {last_closed}{extra}", bot)
         close_px = float(df["close"].iloc[-1])
@@ -309,6 +310,15 @@ class TradingEngine:
                                 f"{side.value.upper()} signal skipped", bot)
             self._skip(bot, side, "max_positions", f"{len(mine)}/{bot.max_positions} open", last_closed, close_px)
             return
+        if levels is not None and pd.notna(levels.get("level")) and int(levels["level"]) >= 0:
+            # martingale basket: level k is only added on top of exactly k open trades of the same side
+            k, same = int(levels["level"]), sum(1 for p in mine if p.side == side)
+            if k != same:
+                why = (f"basket out of sync: this is level {k + 1} but the bot has {same} {side.value.upper()} "
+                       f"trade(s) open")
+                self._event("info", f"{side.value.upper()} signal skipped: {why}", bot)
+                self._skip(bot, side, "basket", why, last_closed, close_px)
+                return
         total = len(self.broker.positions())
         if total >= self.max_open_positions:
             self._event("info", f"Global max open positions reached ({total}/{self.max_open_positions}), "
@@ -381,6 +391,8 @@ class TradingEngine:
             lots = lots_for_risk(equity, bot.risk_percent, sl_dist / info.pip, info)
         else:
             lots = normalize_volume(bot.lots, info)
+        if levels is not None and pd.notna(levels.get("lot_mult")) and float(levels["lot_mult"]) != 1.0:
+            lots = normalize_volume(lots * float(levels["lot_mult"]), info)   # martingale level size
 
         r = self.broker.market_order(bot.symbol, side, lots, sl, tp, bot.magic, comment=f"bot:{bot.id}")
         sl_txt = f"{sl:.{info.digits}f}"
